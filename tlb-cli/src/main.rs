@@ -1,5 +1,6 @@
 use std::env;
 use std::process;
+use tlb_core::Verdict;
 
 fn main() {
     let args: Vec<String> = env::args().collect();
@@ -40,7 +41,7 @@ fn main() {
     }
 
     let findings = tlb_detect::StructuralDetector::run_checks(&manifest);
-    let has_breach = findings.iter().any(|f| f.verdict == "Breached");
+    let has_breach = findings.iter().any(|f| f.verdict == Verdict::Violation);
 
     // Generate and save report
     let report = tlb_report::generate_report(manifest, findings);

@@ -10,7 +10,7 @@ impl Stamp {
     pub const fn day(n: i64) -> Self { Self(n as i128 * 86_400_000_000_000) }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Ext { NegInf, Finite(Stamp), PosInf }
 
 impl Ext {
@@ -27,7 +27,7 @@ impl Ext {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Interval {
     Unknown,
     Never,
@@ -64,11 +64,79 @@ impl Interval {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum Verdict {
+    CertifiedSafe,
+    Violation,
+    Indeterminate,
+    StructuralProof,
+}
+
+impl std::fmt::Display for Verdict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Verdict::CertifiedSafe => write!(f, "PASS"),
+            Verdict::Violation => write!(f, "FAIL"),
+            Verdict::Indeterminate => write!(f, "IND"),
+            Verdict::StructuralProof => write!(f, "PROOF"),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Vintage {
+    pub release_time: i128,  // r_k
+    pub valid_interval: Interval,
+    pub value: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct VintageChain {
+    pub chain: Vec<Vintage>,
+}
+
+impl VintageChain {
+    pub fn new() -> Self { Self { chain: Vec::new() } }
+
+    pub fn add(&mut self, vintage: Vintage) {
+        self.chain.push(vintage);
+    }
+
+    /// Consulta a versão vigente em instante t
+    pub fn version_at(&self, t: i128) -> Option<&Vintage> {
+        // Implementação simplificada: encontra a última versão
+        // com release_time <= t cuja valid_interval contém t
+        let mut last: Option<&Vintage> = None;
+        for v in &self.chain {
+            if v.release_time <= t {
+                // Verifica se t está dentro da valid_interval
+                let contains = match &v.valid_interval {
+                    Interval::Closed { lo, hi } => {
+                        let tstamp = Ext::Finite(Stamp::new(t));
+                        lo.cmp(&tstamp) != Ordering::Greater
+                            && hi.cmp(&tstamp) != Ordering::Less
+                    }
+                    _ => false,
+                };
+                if contains {
+                    last = Some(v);
+                }
+            }
+        }
+        last
+    }
+
+    /// Verifica se a cadeia está completa para o instante t
+    pub fn is_complete(&self, t: i128) -> bool {
+        self.version_at(t).is_some()
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Finding {
     pub class: String,
-    pub verdict: String,
+    pub verdict: Verdict,
     #[serde(default)]
     pub decision_id: Option<String>,
 }

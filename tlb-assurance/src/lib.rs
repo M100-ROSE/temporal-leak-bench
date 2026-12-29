@@ -1,3 +1,4 @@
+use tlb_core::Verdict;
 use tlb_detect::StructuralDetector;
 use tlb_manifest::PipelineManifest;
 
@@ -34,7 +35,7 @@ impl Assurance {
 
         let findings = StructuralDetector::run_checks(manifest);
 
-        if findings.iter().any(|f| f.verdict == "Breached") {
+        if findings.iter().any(|f| f.verdict == Verdict::Violation) {
             return Err("FAIL (violations found)".to_string());
         }
 

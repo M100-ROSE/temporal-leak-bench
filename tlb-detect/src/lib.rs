@@ -1,5 +1,5 @@
 use std::collections::{HashMap, HashSet};
-use tlb_core::{Finding, Interval, Ext};
+use tlb_core::{Finding, Interval, Ext, Verdict};
 use tlb_lineage::Lineage;
 use tlb_manifest::{PipelineManifest, SourceRole, CmpPolicy};
 
@@ -117,7 +117,7 @@ impl StructuralDetector {
                 if leak {
                     findings.push(Finding {
                         class: "L1".to_string(),
-                        verdict: "Breached".to_string(),
+                        verdict: Verdict::Violation,
                         decision_id: Some(decision.id.clone()),
                     });
                     break;
@@ -149,7 +149,7 @@ impl StructuralDetector {
                         if !verify_model_input(&intervals, input, fit, policy) {
                             findings.push(Finding {
                                 class: "L2".to_string(),
-                                verdict: "Breached".to_string(),
+                                verdict: Verdict::Violation,
                                 decision_id: Some(decision.id.clone()),
                             });
                         }
@@ -159,7 +159,7 @@ impl StructuralDetector {
                     if !verify_decision_time(fit, deployed, decision_time, policy) {
                         findings.push(Finding {
                             class: "L2".to_string(),
-                            verdict: "Breached".to_string(),
+                            verdict: Verdict::Violation,
                             decision_id: Some(decision.id.clone()),
                         });
                     }
@@ -209,7 +209,7 @@ pub fn detect_l6(manifest: &PipelineManifest) -> Vec<Finding> {
         if decision.features.iter().any(|f| labeled.contains(f.as_str())) {
             findings.push(Finding {
                 class: "L6".to_string(),
-                verdict: "Breached".to_string(),
+                verdict: Verdict::Violation,
                 decision_id: Some(decision.id.clone()),
             });
         }
@@ -408,7 +408,7 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest);
-        assert!(findings.iter().any(|f| f.class == "L2" && f.verdict == "Breached"),
+        assert!(findings.iter().any(|f| f.class == "L2" && f.verdict == Verdict::Violation),
                 "bug4: fit_completion=100 com decisão em t=100 deve vazar (L2 Breached)");
     }
 
@@ -424,7 +424,7 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest);
-        assert!(findings.iter().any(|f| f.class == "L2" && f.verdict == "Breached"),
+        assert!(findings.iter().any(|f| f.class == "L2" && f.verdict == Verdict::Violation),
                 "bug3: deployed=50 < fit_completion=100 deve vazar (L2 Breached)");
     }
 
@@ -468,7 +468,7 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest);
-        assert!(findings.iter().any(|f| f.class == "L1" && f.verdict == "Breached"),
+        assert!(findings.iter().any(|f| f.class == "L1" && f.verdict == Verdict::Violation),
                 "bug1: fonte [0,80] com cutoff=50 deve vazar (L1 Breached)");
     }
 }
