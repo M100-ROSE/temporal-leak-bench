@@ -80,7 +80,11 @@ fn flags_missing_value_fail() {
 
 #[test]
 fn manifest_missing_or_invalid_json_fails() {
-    let missing = std::env::temp_dir().join("tlb_cli_err_missing_manifest.json");
+    let missing = std::env::temp_dir().join(format!(
+        "tlb_cli_err_missing_manifest_{}_{}.json",
+        "manifest_missing_or_invalid_json_fails",
+        std::process::id()
+    ));
     let _ = fs::remove_file(&missing);
     let (code, _, stderr) = run_cli(&missing, &[]);
     assert_eq!(code, 1);
@@ -89,6 +93,7 @@ fn manifest_missing_or_invalid_json_fails() {
         "stderr: {}",
         stderr
     );
+    let _ = fs::remove_file(&missing);
 
     let dir = temp_dir("bad_json");
     let bad = dir.join("bad.json");
@@ -152,7 +157,11 @@ fn manifest_without_decisions_fails() {
 #[test]
 fn missing_protocol_log_file_fails() {
     let manifest = fixture("l9_clean.json");
-    let missing_log = std::env::temp_dir().join("tlb_cli_err_missing_log.jsonl");
+    let missing_log = std::env::temp_dir().join(format!(
+        "tlb_cli_err_missing_log_{}_{}.jsonl",
+        "missing_protocol_log_file_fails",
+        std::process::id()
+    ));
     let _ = fs::remove_file(&missing_log);
     let out = temp_dir("missing_log_out");
     let out_str = out.to_string_lossy().into_owned();
@@ -168,6 +177,7 @@ fn missing_protocol_log_file_fails() {
         "stderr: {}",
         stderr
     );
+    let _ = fs::remove_file(&missing_log);
     let _ = fs::remove_dir_all(&out);
 }
 
@@ -194,7 +204,11 @@ fn missing_vintages_dir_leaves_chains_absent_and_exits_2() {
     let manifest = fixture("l5_vintage_clean.json");
     let out = temp_dir("missing_vintages");
     let out_str = out.to_string_lossy().into_owned();
-    let missing_vintages = std::env::temp_dir().join("tlb_cli_err_no_vintages_dir");
+    let missing_vintages = std::env::temp_dir().join(format!(
+        "tlb_cli_err_no_vintages_dir_{}_{}",
+        "missing_vintages_dir_leaves_chains_absent_and_exits_2",
+        std::process::id()
+    ));
     let _ = fs::remove_dir_all(&missing_vintages);
     let vintages_str = missing_vintages.to_string_lossy().into_owned();
 
@@ -214,6 +228,53 @@ fn missing_vintages_dir_leaves_chains_absent_and_exits_2() {
         findings
     );
     let _ = fs::remove_dir_all(&out);
+    let _ = fs::remove_dir_all(&missing_vintages);
+}
+
+#[test]
+fn corrupt_vintages_chain_file_fails() {
+    let manifest = fixture("l5_vintage_clean.json");
+    let dir = temp_dir("corrupt_vintages");
+    let out = dir.join("out");
+    fs::create_dir_all(&out).unwrap();
+    let bad_vintages = dir.join("bad_vintages");
+    fs::create_dir_all(&bad_vintages).unwrap();
+    fs::write(bad_vintages.join("chain_bad.json"), "not json").unwrap();
+
+    let out_str = out.to_string_lossy().into_owned();
+    let vintages_str = bad_vintages.to_string_lossy().into_owned();
+    let (code, stdout, stderr) =
+        run_cli(&manifest, &["--out", &out_str, "--vintages", &vintages_str]);
+    assert_eq!(code, 1, "stdout: {} stderr: {}", stdout, stderr);
+    assert!(
+        stderr.contains("Failed to load vintages"),
+        "stderr: {}",
+        stderr
+    );
+    assert!(stderr.contains("chain_bad.json"), "stderr: {}", stderr);
+
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn help_flags_exit_zero_and_print_usage() {
+    for flag in ["--help", "-h"] {
+        let (code, stdout, stderr) = run_args(&[flag.to_string()]);
+        assert_eq!(code, 0, "flag {} stderr: {}", flag, stderr);
+        assert!(stdout.contains("Usage"), "flag {} stdout: {}", flag, stdout);
+    }
+}
+
+#[test]
+fn version_flag_prints_crate_version() {
+    let (code, stdout, stderr) = run_args(&["--version".to_string()]);
+    assert_eq!(code, 0, "stderr: {}", stderr);
+    assert!(stdout.contains("tlb-cli"), "stdout: {}", stdout);
+    assert!(
+        stdout.contains(env!("CARGO_PKG_VERSION")),
+        "stdout: {}",
+        stdout
+    );
 }
 
 #[test]

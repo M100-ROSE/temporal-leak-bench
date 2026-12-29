@@ -34,9 +34,9 @@ Se não for possível provar que a condição vale, o resultado **não é PASS**
   `Indeterminate` (nunca CertifiedSafe).
 - **L5** — vintages/revisões (invariante I5). Séries revisáveis são declaradas em
   `manifest.vintages`. Para cada decisão que referencia uma série revisável:
-  revisão vigente em `t` liberada depois do deadline (`feature_cutoff` ou
-  `time`) ou que não era a versão vigente → `StructuralProof`; cadeia
-  ausente/incompleta para `t` → `Indeterminate` (nunca CertifiedSafe).
+  se a revisão de maior `release_time` cujo intervalo cobre `t` foi liberada
+  depois do deadline (`feature_cutoff` ou `time`) → `StructuralProof`; cadeia
+  ausente ou sem revisão cobrindo `t` → `Indeterminate` (nunca CertifiedSafe).
 - **L7** — rótulo consumido como feature: disponibilidade viola a política →
   `Violation`; intervalo do rótulo desconhecido → `Indeterminate`.
 - **L8** — entrada de modelo com limite superior após o instante da decisão →
@@ -52,9 +52,12 @@ Se não for possível provar que a condição vale, o resultado **não é PASS**
 `tlb-dataset` guarda séries bitemporais como cadeias de revisões
 `(release_time, valid_interval, value)`. As cadeias são carregadas de um
 diretório com arquivos `chain_<source_id>.json` via `--vintages DIR`.
-`tlb-protocol` carrega logs de protocolo em JSON Lines com eventos tipados
-(`data_release`, `model_fit`, `model_deploy`, `decision`, `label_release`,
-`other`).
+Arquivos `chain_*.json` inválidos (JSON malformado ou erro de leitura) fazem o
+carregamento falhar com erro explícito (o CLI sai com código 1); entradas fora
+desse padrão e subdiretórios são ignorados. Diretório inexistente resulta em
+store vazio (L5 `Indeterminate`). `tlb-protocol` carrega logs de protocolo em
+JSON Lines com eventos tipados (`data_release`, `model_fit`, `model_deploy`,
+`decision`, `label_release`, `other`).
 
 ## Propagação de rótulos (testada)
 
@@ -87,20 +90,24 @@ sources, operators ou models.
 
 ```
 tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]
+tlb-cli --help | -h
+tlb-cli --version
 ```
 
 - `--out DIR` — diretório de saída do `report.json`.
 - `--vintages DIR` — diretório com cadeias `chain_<id>.json` (habilita L5).
 - `--protocol-log FILE` — log de protocolo jsonl (sobrepõe
   `manifest.protocol_log.path`; habilita L9).
+- `--help` / `-h` — imprime o usage no stdout e sai com código 0.
+- `--version` — imprime `tlb-cli <versão>` no stdout e sai com código 0.
 
 Códigos de saída:
 
-- `0` — PASS
+- `0` — PASS (ou `--help`/`-h`/`--version`)
 - `2` — vazamento ou não verificado (`Violation`, `StructuralProof` ou
   `Indeterminate`)
 - `1` — erro (manifesto inválido, arquivo inexistente, modelo inexistente,
-  manifesto sem decisões, etc.)
+  manifesto sem decisões, cadeia `chain_*.json` inválida em `--vintages`, etc.)
 
 ## Fixtures
 
@@ -127,9 +134,9 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (159 testes): 46 em `tlb-detect`, 14 em `tlb-lineage`, 10 em
-`tlb-assurance`, 17 em `tlb-protocol`, 6 em `tlb-dataset`, 11 em `tlb-core`,
+Suíte atual (167 testes): 47 em `tlb-detect`, 16 em `tlb-lineage`, 10 em
+`tlb-assurance`, 17 em `tlb-protocol`, 7 em `tlb-dataset`, 12 em `tlb-core`,
 10 em `tlb-contract`, 8 em `tlb-manifest`, 8 em `tlb-report`, 7 em
-`tlb-refpipes`, 1 de lib em `tlb-cli`, 10 de CLI em
+`tlb-refpipes`, 1 de lib em `tlb-cli`, 13 de CLI em
 `tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs` e 6 em
 `tlb-cli/tests/f2_flags.rs`.

@@ -30,6 +30,15 @@ impl DatasetStore {
         self.get_chain(source_id).is_some_and(|c| c.is_complete(t))
     }
 
+    /// Carrega as cadeias de vintages de um diretório.
+    ///
+    /// - Diretório inexistente retorna `Ok` com um store vazio (a ausência de
+    ///   cadeias é tratada como `Indeterminate` pelo detector L5).
+    /// - Entradas que não são arquivos (subdiretórios) e arquivos fora do
+    ///   padrão `chain_<id>.json` são ignorados.
+    /// - Arquivos `chain_<id>.json` que falham ao ser lidos ou que contêm JSON
+    ///   inválido retornam `Err(String)` com o nome do arquivo e o erro; falhas
+    ///   não são silenciadas.
     pub fn load_from_dir(dir: &str) -> Result<Self, String> {
         let mut store = DatasetStore::new();
         let entries = match fs::read_dir(dir) {
@@ -41,6 +50,10 @@ impl DatasetStore {
                 Ok(e) => e,
                 Err(_) => continue,
             };
+            match entry.file_type() {
+                Ok(ft) if ft.is_file() => {}
+                _ => continue,
+            }
             let path = entry.path();
             let file_name = match path.file_name().and_then(|n| n.to_str()) {
                 Some(n) => n.to_string(),
@@ -53,14 +66,10 @@ impl DatasetStore {
                 Some(id) => id.to_string(),
                 None => continue,
             };
-            let content = match fs::read_to_string(&path) {
-                Ok(c) => c,
-                Err(_) => continue,
-            };
-            let vintages: Vec<Vintage> = match serde_json::from_str(&content) {
-                Ok(v) => v,
-                Err(_) => continue,
-            };
+            let content = fs::read_to_string(&path)
+                .map_err(|e| format!("failed to read vintage chain '{}': {}", file_name, e))?;
+            let vintages: Vec<Vintage> = serde_json::from_str(&content)
+                .map_err(|e| format!("failed to parse vintage chain '{}': {}", file_name, e))?;
             let chain = VintageChain { chain: vintages };
             store.chains.insert(id, chain);
         }
@@ -71,7 +80,8 @@ impl DatasetStore {
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         for (source_id, chain) in &self.chains {
             let path = format!("{}/chain_{}.json", dir, source_id);
-            let json = serde_json::to_string_pretty(&chain.chain).map_err(|e| e.to_string())?;
+            let json =
+                serde_json::to_string_pretty(chain.revisions()).map_err(|e| e.to_string())?;
             fs::write(&path, json).map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -157,8 +167,12 @@ mod tests {
     }
 
     #[test]
-    fn load_from_dir_skips_invalid_and_non_chain_files() {
-        let dir = std::env::temp_dir().join(format!("tlb-dataset-invalid-{}", std::process::id()));
+    fn load_from_dir_errors_on_invalid_chain_and_ignores_others() {
+        let dir = std::env::temp_dir().join(format!(
+            "tlb-dataset-invalid-{}-{}",
+            std::process::id(),
+            "load_from_dir_errors_on_invalid_chain_and_ignores_others"
+        ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
 
@@ -168,8 +182,38 @@ mod tests {
             r#"[{"release_time": 5, "valid_interval": {"Closed": {"lo": {"Finite": 0}, "hi": {"Finite": 10}}}, "value": "v"}]"#,
         )
         .unwrap();
-        // Malformed chain file.
+        // Malformed chain file must surface as an error naming the file.
         fs::write(dir.join("chain_bad.json"), "not json").unwrap();
+
+        let dir_str = dir.to_str().unwrap();
+        let err = DatasetStore::load_from_dir(dir_str)
+            .err()
+            .expect("malformed chain file must return Err");
+        assert!(
+            err.contains("chain_bad.json"),
+            "error should name the offending file, got: {}",
+            err
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_from_dir_ignores_non_chain_files_and_subdirectories() {
+        let dir = std::env::temp_dir().join(format!(
+            "tlb-dataset-ignore-{}-{}",
+            std::process::id(),
+            "load_from_dir_ignores_non_chain_files_and_subdirectories"
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Valid chain file.
+        fs::write(
+            dir.join("chain_ok.json"),
+            r#"[{"release_time": 5, "valid_interval": {"Closed": {"lo": {"Finite": 0}, "hi": {"Finite": 10}}}, "value": "v"}]"#,
+        )
+        .unwrap();
         // Valid JSON, but not named chain_<id>.json.
         fs::write(
             dir.join("other.json"),
@@ -178,13 +222,15 @@ mod tests {
         .unwrap();
         // Non-JSON file in the directory.
         fs::write(dir.join("readme.txt"), "ignore me").unwrap();
+        // Subdirectory named like a chain file must be ignored (not read).
+        fs::create_dir_all(dir.join("chain_dir.json")).unwrap();
 
         let dir_str = dir.to_str().unwrap();
         let store = DatasetStore::load_from_dir(dir_str).unwrap();
         assert!(store.get_chain("ok").is_some());
         assert!(store.version_at("ok", 5).is_some());
-        assert!(store.get_chain("bad").is_none());
         assert!(store.get_chain("other").is_none());
+        assert!(store.get_chain("dir").is_none());
 
         let _ = fs::remove_dir_all(&dir);
     }

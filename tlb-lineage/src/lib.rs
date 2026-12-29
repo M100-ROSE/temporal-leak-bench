@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use tlb_core::{Ext, Interval};
 use tlb_manifest::OperatorKind;
 
@@ -110,20 +110,23 @@ impl Lineage {
     pub fn has_cycle(operators: &[tlb_manifest::OperatorDecl]) -> bool {
         use std::collections::VecDeque;
 
-        let op_ids: HashSet<&str> = operators.iter().map(|o| o.id.as_str()).collect();
-        let mut indegree: HashMap<&str, usize> =
+        // BTree collections keep the traversal canonical and deterministic.
+        let op_ids: BTreeSet<&str> = operators.iter().map(|o| o.id.as_str()).collect();
+        let mut indegree: BTreeMap<&str, usize> =
             operators.iter().map(|o| (o.id.as_str(), 0)).collect();
-        let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut adjacency: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
 
         for op in operators {
             for input in &op.inputs {
                 if op_ids.contains(input.as_str()) {
                     // Dependency: input must precede op.
-                    adjacency
+                    let inserted = adjacency
                         .entry(input.as_str())
                         .or_default()
-                        .push(op.id.as_str());
-                    *indegree.entry(op.id.as_str()).or_insert(0) += 1;
+                        .insert(op.id.as_str());
+                    if inserted {
+                        *indegree.entry(op.id.as_str()).or_insert(0) += 1;
+                    }
                 }
             }
         }
@@ -224,24 +227,31 @@ impl Lineage {
 
     /// Returns operators in topological order (dependencies before dependents).
     /// Assumes no cycle (caller should verify with has_cycle).
+    ///
+    /// The ordering is deterministic: independent operators (no dependency
+    /// between them) are returned in lexicographic order of their ids.
     pub fn topological_order(
         operators: &[tlb_manifest::OperatorDecl],
     ) -> Vec<&tlb_manifest::OperatorDecl> {
         use std::collections::VecDeque;
 
-        let op_ids: HashSet<&str> = operators.iter().map(|o| o.id.as_str()).collect();
-        let mut indegree: HashMap<&str, usize> =
+        // BTree collections keep the root queue and consumer iteration
+        // canonical (lexicographic by id), independent of HashMap hashing.
+        let op_ids: BTreeSet<&str> = operators.iter().map(|o| o.id.as_str()).collect();
+        let mut indegree: BTreeMap<&str, usize> =
             operators.iter().map(|o| (o.id.as_str(), 0)).collect();
-        let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
+        let mut adjacency: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
 
         for op in operators {
             for input in &op.inputs {
                 if op_ids.contains(input.as_str()) {
-                    adjacency
+                    let inserted = adjacency
                         .entry(input.as_str())
                         .or_default()
-                        .push(op.id.as_str());
-                    *indegree.entry(op.id.as_str()).or_insert(0) += 1;
+                        .insert(op.id.as_str());
+                    if inserted {
+                        *indegree.entry(op.id.as_str()).or_insert(0) += 1;
+                    }
                 }
             }
         }
@@ -267,8 +277,8 @@ impl Lineage {
             }
         }
 
-        // Map back to operator references; preserve manifest order for non-dependent ones
-        let order_set: HashSet<&str> = order.iter().copied().collect();
+        // Map back to operator references in the computed canonical order.
+        let order_set: BTreeSet<&str> = order.iter().copied().collect();
         let mut result: Vec<&tlb_manifest::OperatorDecl> = operators
             .iter()
             .filter(|o| order_set.contains(o.id.as_str()))
@@ -610,6 +620,43 @@ mod tests {
         let ordered = Lineage::topological_order(&ops);
         let ids: Vec<&str> = ordered.iter().map(|o| o.id.as_str()).collect();
         assert_eq!(ids, vec!["op1", "op2"]);
+    }
+
+    #[test]
+    fn topological_order_is_lexicographic_for_independent_operators() {
+        // Declared out of lexicographic order; topological order must be canonical.
+        let ops = vec![
+            op("op_b", OperatorKind::Derive, &[]),
+            op("op_a", OperatorKind::Derive, &[]),
+        ];
+        let ordered = Lineage::topological_order(&ops);
+        let ids: Vec<&str> = ordered.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, vec!["op_a", "op_b"]);
+    }
+
+    #[test]
+    fn topological_order_is_canonical_with_dependent_and_independent() {
+        // op_c depends on op_a; op_a and op_b are independent. Declared in
+        // arbitrary order to prove the result is canonical.
+        let ops = vec![
+            op("op_c", OperatorKind::Derive, &["op_a"]),
+            op("op_b", OperatorKind::Derive, &[]),
+            op("op_a", OperatorKind::Derive, &[]),
+        ];
+        let ordered = Lineage::topological_order(&ops);
+        let ids: Vec<&str> = ordered.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, vec!["op_a", "op_b", "op_c"]);
+
+        // Dependency must precede its dependent, and repeated calls are stable.
+        let pos_a = ids.iter().position(|&id| id == "op_a").unwrap();
+        let pos_c = ids.iter().position(|&id| id == "op_c").unwrap();
+        assert!(pos_a < pos_c);
+
+        let again: Vec<&str> = Lineage::topological_order(&ops)
+            .iter()
+            .map(|o| o.id.as_str())
+            .collect();
+        assert_eq!(ids, again);
     }
 
     #[test]

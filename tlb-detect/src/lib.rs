@@ -300,12 +300,12 @@ impl StructuralDetector {
     /// Revisable series are declared in `manifest.vintages`. For every decision
     /// whose features or model inputs reference a revisable series:
     /// - if the vintage chain for the referenced series is absent, or has no
-    ///   version covering the decision instant, emit `Indeterminate`
-    ///   (MissingVintageChain) — never CertifiedSafe;
-    /// - if the resolved revision was released after the deadline
-    ///   (`feature_cutoff` when present, else the decision time), or is not
-    ///   the version valid at the decision instant, emit a `StructuralProof`
-    ///   violation.
+    ///   revision whose valid interval covers the decision instant, emit
+    ///   `Indeterminate` (MissingVintageChain) — never CertifiedSafe;
+    /// - if the revision with the greatest `release_time` among those covering
+    ///   the decision instant was released after the deadline
+    ///   (`feature_cutoff` when present, else the decision time), emit a
+    ///   `StructuralProof` violation.
     pub fn detect_l5(
         manifest: &PipelineManifest,
         dataset_store: Option<&DatasetStore>,
@@ -366,9 +366,10 @@ impl StructuralDetector {
                             }
                         };
 
-                        // Revisions whose valid_interval covers the decision instant.
-                        let covering: Vec<&tlb_core::Vintage> = chain
-                            .chain
+                        // Latest revision (greatest release_time) whose
+                        // valid_interval covers the decision instant.
+                        let consumed = chain
+                            .revisions()
                             .iter()
                             .filter(|v| match &v.valid_interval {
                                 Interval::Closed { lo, hi } => {
@@ -378,35 +379,20 @@ impl StructuralDetector {
                                 }
                                 _ => false,
                             })
-                            .collect();
-
-                        if covering.is_empty() {
-                            // Chain incomplete for this instant → MissingVintageChain.
-                            missing = true;
-                            continue;
-                        }
-
-                        // The revision the decision would need (latest revision
-                        // valid at t) vs the latest revision actually available
-                        // by the deadline.
-                        let consumed = covering.iter().max_by_key(|v| v.release_time);
-                        let vigente = covering
-                            .iter()
-                            .filter(|v| v.release_time <= deadline)
                             .max_by_key(|v| v.release_time);
 
-                        match (consumed, vigente) {
-                            (Some(c), Some(v)) => {
-                                if c.release_time > deadline || c.release_time != v.release_time {
+                        match consumed {
+                            Some(c) => {
+                                if c.release_time > deadline {
+                                    // The revision covering t was only released
+                                    // after the deadline → structural leak.
                                     violation = true;
                                 }
                             }
-                            (Some(_), None) => {
-                                // The only revision covering t was released after
-                                // the deadline → consuming it is a structural leak.
-                                violation = true;
+                            None => {
+                                // Chain incomplete for this instant → MissingVintageChain.
+                                missing = true;
                             }
-                            _ => {}
                         }
                     }
                 }
@@ -1662,6 +1648,35 @@ mod tests {
                 Ext::Finite(Stamp::new(200)),
             ),
             value: "v2".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L5" && f.verdict == Verdict::StructuralProof));
+    }
+
+    #[test]
+    fn l5_out_of_order_chain_still_detects_late_revision() {
+        let manifest = manifest_with_vintage_feature();
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        // Insert the late revision (release 150) before the earlier one (release 50).
+        chain.add(tlb_core::Vintage {
+            release_time: 150,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v2".into(),
+        });
+        chain.add(tlb_core::Vintage {
+            release_time: 50,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v1".into(),
         });
         store.add_chain("series".to_string(), chain);
         let findings = StructuralDetector::detect_l5(&manifest, Some(&store));

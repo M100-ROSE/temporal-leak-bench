@@ -73,11 +73,38 @@ mod tests {
 
     #[test]
     fn all_fixtures_parse_and_have_expected_schema_version() {
+        // Derive the expected set from the fixtures directory instead of
+        // hard-coding a count, so adding fixtures does not break this test
+        // while a broken fixture does.
+        let dir = RefPipes::fixtures_dir();
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
+            .expect("fixtures dir must be readable")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().and_then(|s| s.to_str()) == Some("json"))
+            .filter_map(|path| {
+                path.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(str::to_string)
+            })
+            .collect();
+        names.sort();
+
         let fixtures = RefPipes::load_fixtures();
-        // 4 F1 fixtures + 18 F2 fixtures (clean/positive/ambiguous for L3/L5/L7/L8/L9/L10).
-        assert_eq!(fixtures.len(), 22);
-        for manifest in &fixtures {
-            assert_eq!(manifest.schema_version, 1);
+        assert_eq!(
+            fixtures.len(),
+            names.len(),
+            "every top-level .json fixture must parse: {:?}",
+            names
+        );
+        for name in &names {
+            let manifest = RefPipes::load_by_name(name)
+                .unwrap_or_else(|e| panic!("fixture {} must parse: {}", name, e));
+            assert_eq!(
+                manifest.schema_version, 1,
+                "fixture {} schema_version",
+                name
+            );
         }
     }
 

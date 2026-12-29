@@ -126,27 +126,36 @@ impl VintageChain {
         self.chain.push(vintage);
     }
 
-    /// Consulta a versão vigente em instante t
+    /// Retorna as revisões declaradas, na ordem em que foram inseridas.
+    pub fn revisions(&self) -> &[Vintage] {
+        &self.chain
+    }
+
+    /// Consulta a versão vigente no instante `t`.
+    ///
+    /// Semântica: entre as revisões já liberadas (`release_time <= t`) cujo
+    /// `valid_interval` (fechado) contém `t`, retorna a de MAIOR
+    /// `release_time` — ou seja, a revisão mais recente publicada até `t`,
+    /// independentemente da ordem de inserção na cadeia. Em empate de
+    /// `release_time`, mantém a primeira encontrada (comportamento estável).
     pub fn version_at(&self, t: i128) -> Option<&Vintage> {
-        // Implementação simplificada: encontra a última versão
-        // com release_time <= t cuja valid_interval contém t
-        let mut last: Option<&Vintage> = None;
+        let mut best: Option<&Vintage> = None;
         for v in &self.chain {
-            if v.release_time <= t {
-                // Verifica se t está dentro da valid_interval
-                let contains = match &v.valid_interval {
-                    Interval::Closed { lo, hi } => {
-                        let tstamp = Ext::Finite(Stamp::new(t));
-                        lo.cmp(&tstamp) != Ordering::Greater && hi.cmp(&tstamp) != Ordering::Less
-                    }
-                    _ => false,
-                };
-                if contains {
-                    last = Some(v);
+            if v.release_time > t {
+                continue;
+            }
+            let contains = match &v.valid_interval {
+                Interval::Closed { lo, hi } => {
+                    let tstamp = Ext::Finite(Stamp::new(t));
+                    lo.cmp(&tstamp) != Ordering::Greater && hi.cmp(&tstamp) != Ordering::Less
                 }
+                _ => false,
+            };
+            if contains && best.is_none_or(|cur| v.release_time > cur.release_time) {
+                best = Some(v);
             }
         }
-        last
+        best
     }
 
     /// Verifica se a cadeia está completa para o instante t
@@ -284,6 +293,36 @@ mod tests {
 
         assert_eq!(chain.version_at(10).unwrap().value, "v1");
         assert_eq!(chain.version_at(25).unwrap().value, "v2");
+    }
+
+    #[test]
+    fn vintage_chain_version_at_uses_max_release_time_even_out_of_order() {
+        let mut chain = VintageChain::new();
+        // Inserted in reverse release order on purpose: release 20 before release 5.
+        chain.add(Vintage {
+            release_time: 20,
+            valid_interval: Interval::closed(Ext::NegInf, Ext::PosInf),
+            value: "v20".into(),
+        });
+        chain.add(Vintage {
+            release_time: 5,
+            valid_interval: Interval::closed(Ext::NegInf, Ext::PosInf),
+            value: "v5".into(),
+        });
+
+        // At t=25 both revisions cover t and are released; the latest release wins.
+        assert_eq!(chain.version_at(25).unwrap().value, "v20");
+        // At t=10 only release 5 is available.
+        assert_eq!(chain.version_at(10).unwrap().value, "v5");
+
+        // revisions() exposes the inserted slice in insertion order.
+        let revisions = chain.revisions();
+        assert_eq!(revisions.len(), 2);
+        assert_eq!(revisions[0].release_time, 20);
+        assert_eq!(revisions[0].value, "v20");
+        assert_eq!(revisions[1].release_time, 5);
+        assert_eq!(revisions[1].value, "v5");
+        assert_eq!(VintageChain::new().revisions().len(), 0);
     }
 
     #[test]

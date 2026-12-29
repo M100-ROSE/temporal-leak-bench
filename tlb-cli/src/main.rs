@@ -1,13 +1,31 @@
 use std::env;
+use std::path::Path;
 use std::process;
 use tlb_core::Verdict;
+
+const USAGE: &str =
+    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]";
 
 fn main() {
     let args: Vec<String> = env::args().collect();
     let args_len = args.len();
 
+    if args_len >= 2 {
+        match args[1].as_str() {
+            "--help" | "-h" => {
+                println!("{}", USAGE);
+                process::exit(0);
+            }
+            "--version" => {
+                println!("tlb-cli {}", env!("CARGO_PKG_VERSION"));
+                process::exit(0);
+            }
+            _ => {}
+        }
+    }
+
     if args_len < 3 || args[1] != "audit" {
-        eprintln!("Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]");
+        eprintln!("{}", USAGE);
         process::exit(1);
     }
 
@@ -110,28 +128,33 @@ fn main() {
 
     // Generate and save report
     let report = tlb_report::generate_report(manifest, findings);
-    let report_path = format!("{}/report.json", out_dir);
-    if let Err(e) = tlb_report::save_report(&report, &report_path) {
-        eprintln!("Failed to save report: {}", e);
+    let report_path = Path::new(&out_dir).join("report.json");
+    let report_path_str = report_path.to_string_lossy();
+    if let Err(e) = tlb_report::save_report(&report, &report_path_str) {
+        eprintln!(
+            "Failed to save report to '{}': {}",
+            report_path.display(),
+            e
+        );
         process::exit(1);
     }
 
     if has_breach {
         println!(
             "Audit complete. Leak detected (exit code 2). Report saved to {}",
-            report_path
+            report_path.display()
         );
         process::exit(2);
     } else if has_indeterminate {
         println!(
             "Audit complete. Not verified (exit code 2). Report saved to {}",
-            report_path
+            report_path.display()
         );
         process::exit(2);
     } else {
         println!(
             "Audit complete. PASS (exit code 0). Report saved to {}",
-            report_path
+            report_path.display()
         );
         process::exit(0);
     }
