@@ -127,7 +127,9 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual: 23 testes em `tlb-detect`, 2 em `tlb-lineage`, 1 em `tlb-assurance`,
-5 em `tlb-protocol`, 3 em `tlb-dataset`, testes em `tlb-core`, `tlb-manifest`
-e `tlb-refpipes`, mais testes de CLI (`tlb-cli/tests/cli_exit_codes.rs` e
-`tlb-cli/tests/f2_flags.rs`).
+Suíte atual (159 testes): 46 em `tlb-detect`, 14 em `tlb-lineage`, 10 em
+`tlb-assurance`, 17 em `tlb-protocol`, 6 em `tlb-dataset`, 11 em `tlb-core`,
+10 em `tlb-contract`, 8 em `tlb-manifest`, 8 em `tlb-report`, 7 em
+`tlb-refpipes`, 1 de lib em `tlb-cli`, 10 de CLI em
+`tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs` e 6 em
+`tlb-cli/tests/f2_flags.rs`.

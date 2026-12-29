@@ -198,4 +198,154 @@ mod tests {
         assert!(protocol_log.include_findings);
         assert!(!protocol_log.include_vintage_resolution);
     }
+
+    #[test]
+    fn minimal_manifest_defaults_optional_fields() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": []
+        }"#;
+        let manifest: PipelineManifest = serde_json::from_str(manifest_json).unwrap();
+        assert!(manifest.vintages.is_none());
+        assert!(manifest.protocol_log.is_none());
+        assert!(manifest.order_by.is_none());
+        assert!(manifest.label_availability.is_none());
+    }
+
+    #[test]
+    fn unknown_top_level_field_is_rejected() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": [],
+            "unexpected": true
+        }"#;
+        assert!(serde_json::from_str::<PipelineManifest>(manifest_json).is_err());
+    }
+
+    #[test]
+    fn operator_kind_all_variants_roundtrip() {
+        let kinds = [
+            OperatorKind::Derive,
+            OperatorKind::Fit,
+            OperatorKind::Window,
+            OperatorKind::Conditional,
+            OperatorKind::Opaque,
+            OperatorKind::Transform,
+            OperatorKind::Stateful,
+        ];
+        for kind in kinds {
+            let json = serde_json::to_string(&kind).unwrap();
+            let back: OperatorKind = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, kind);
+        }
+        assert_eq!(
+            serde_json::to_string(&OperatorKind::Transform).unwrap(),
+            "\"transform\""
+        );
+        assert_eq!(
+            serde_json::to_string(&OperatorKind::Stateful).unwrap(),
+            "\"stateful\""
+        );
+    }
+
+    #[test]
+    fn protocol_log_config_defaults_format_and_flags() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": [],
+            "protocol_log": { "path": "log.jsonl" }
+        }"#;
+        let manifest: PipelineManifest = serde_json::from_str(manifest_json).unwrap();
+        let config = manifest.protocol_log.unwrap();
+        assert_eq!(config.path, "log.jsonl");
+        assert_eq!(config.format, "jsonl");
+        assert!(!config.include_findings);
+        assert!(!config.include_vintage_resolution);
+    }
+
+    #[test]
+    fn source_role_presets_and_policies_roundtrip() {
+        let label: SourceRole = serde_json::from_str("\"label\"").unwrap();
+        assert_eq!(label, SourceRole::Label);
+
+        for preset in [
+            Preset::HistoricalReplay,
+            Preset::LiveProspective,
+            Preset::RetrospectiveAnalysis,
+            Preset::OnlineUpdate,
+        ] {
+            let json = serde_json::to_string(&preset).unwrap();
+            assert_eq!(serde_json::from_str::<Preset>(&json).unwrap(), preset);
+        }
+
+        for policy in [CmpPolicy::Strict, CmpPolicy::Weak] {
+            let json = serde_json::to_string(&policy).unwrap();
+            assert_eq!(serde_json::from_str::<CmpPolicy>(&json).unwrap(), policy);
+        }
+
+        let lateness: Lateness =
+            serde_json::from_str(r#"{"bounded_seconds":5,"unbounded":false}"#).unwrap();
+        assert_eq!(lateness.bounded_seconds, 5);
+        assert!(!lateness.unbounded);
+    }
+
+    #[test]
+    fn vintage_source_defaults_optional_field_names() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": [],
+            "vintages": [ { "id": "s1", "path": "vintages" } ]
+        }"#;
+        let manifest: PipelineManifest = serde_json::from_str(manifest_json).unwrap();
+        let vintages = manifest.vintages.unwrap();
+        assert_eq!(vintages.len(), 1);
+        assert_eq!(vintages[0].id, "s1");
+        assert_eq!(vintages[0].path, "vintages");
+        assert_eq!(vintages[0].release_field, "");
+        assert_eq!(vintages[0].valid_from_field, "");
+        assert_eq!(vintages[0].valid_to_field, "");
+        assert_eq!(vintages[0].value_field, "");
+    }
+
+    #[test]
+    fn full_manifest_roundtrip_preserves_data() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "weak" },
+            "sources": [ { "id": "src1", "role": "label", "availability": { "earliest": 0, "latest": 50 } } ],
+            "operators": [ { "id": "op1", "kind": "transform", "inputs": ["src1"], "max_delay_seconds": 3 } ],
+            "models": [ { "id": "m1", "inputs": ["op1"], "fit_completion": 60, "deployed": 70 } ],
+            "decisions": [ { "id": "dec1", "time": 100, "feature_cutoff": 90, "features": ["op1"], "model": "m1" } ],
+            "vintages": [ { "id": "src1", "path": "vintages", "release_field": "r" } ],
+            "protocol_log": { "path": "log.jsonl", "format": "jsonl", "include_findings": true, "include_vintage_resolution": true },
+            "order_by": "time",
+            "label_availability": { "earliest": 0, "latest": 50 }
+        }"#;
+        let manifest: PipelineManifest = serde_json::from_str(manifest_json).unwrap();
+        let serialized = serde_json::to_string(&manifest).unwrap();
+        let back: PipelineManifest = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(back.task.comparison, CmpPolicy::Weak);
+        assert_eq!(back.sources[0].role, Some(SourceRole::Label));
+        assert_eq!(back.operators[0].kind, OperatorKind::Transform);
+        assert_eq!(back.operators[0].max_delay_seconds, 3);
+        assert_eq!(back.order_by.as_deref(), Some("time"));
+        assert!(back.label_availability.is_some());
+        assert!(back.protocol_log.unwrap().include_vintage_resolution);
+    }
 }

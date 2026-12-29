@@ -125,6 +125,7 @@ name = "tlb-contract"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
  "tlb-core",
  "tlb-manifest",
 ]
@@ -134,6 +135,7 @@ name = "tlb-core"
 version = "0.1.0"
 dependencies = [
  "serde",
+ "serde_json",
 ]
 
 [[package]]

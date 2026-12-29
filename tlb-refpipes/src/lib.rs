@@ -65,4 +65,59 @@ mod tests {
         let manifest = RefPipes::load_by_name("clean_ok.json").unwrap();
         assert!(!manifest.decisions.is_empty());
     }
+
+    #[test]
+    fn load_by_name_returns_err_for_missing_or_invalid() {
+        assert!(RefPipes::load_by_name("does_not_exist.json").is_err());
+    }
+
+    #[test]
+    fn all_fixtures_parse_and_have_expected_schema_version() {
+        let fixtures = RefPipes::load_fixtures();
+        // 4 F1 fixtures + 18 F2 fixtures (clean/positive/ambiguous for L3/L5/L7/L8/L9/L10).
+        assert_eq!(fixtures.len(), 22);
+        for manifest in &fixtures {
+            assert_eq!(manifest.schema_version, 1);
+        }
+    }
+
+    #[test]
+    fn specific_f2_fixtures_are_loadable() {
+        for name in [
+            "l3_clean.json",
+            "l3_positive.json",
+            "l3_ambiguous.json",
+            "l5_vintage_clean.json",
+            "l5_vintage_positive.json",
+            "l5_vintage_ambiguous.json",
+            "l7_clean.json",
+            "l7_positive.json",
+            "l7_ambiguous.json",
+            "l8_clean.json",
+            "l8_positive.json",
+            "l8_ambiguous.json",
+            "l9_clean.json",
+            "l9_positive.json",
+            "l9_ambiguous.json",
+            "l10_clean.json",
+            "l10_positive.json",
+            "l10_ambiguous.json",
+        ] {
+            let manifest = RefPipes::load_by_name(name)
+                .unwrap_or_else(|e| panic!("fixture {} must parse: {}", name, e));
+            assert!(!manifest.decisions.is_empty(), "{} has no decisions", name);
+        }
+    }
+
+    #[test]
+    fn fixtures_dir_points_to_existing_directory() {
+        assert!(RefPipes::fixtures_dir().is_dir());
+    }
+
+    #[test]
+    fn new_and_default_exist() {
+        let _ = RefPipes::new();
+        fn assert_default<T: Default>() {}
+        assert_default::<RefPipes>();
+    }
 }

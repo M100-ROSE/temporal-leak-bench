@@ -155,4 +155,68 @@ mod tests {
         let store = DatasetStore::load_from_dir("/tmp/tlb-dataset-dir-inexistente-xyz").unwrap();
         assert!(store.get_chain("anything").is_none());
     }
+
+    #[test]
+    fn load_from_dir_skips_invalid_and_non_chain_files() {
+        let dir = std::env::temp_dir().join(format!("tlb-dataset-invalid-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Valid chain file.
+        fs::write(
+            dir.join("chain_ok.json"),
+            r#"[{"release_time": 5, "valid_interval": {"Closed": {"lo": {"Finite": 0}, "hi": {"Finite": 10}}}, "value": "v"}]"#,
+        )
+        .unwrap();
+        // Malformed chain file.
+        fs::write(dir.join("chain_bad.json"), "not json").unwrap();
+        // Valid JSON, but not named chain_<id>.json.
+        fs::write(
+            dir.join("other.json"),
+            r#"[{"release_time": 5, "valid_interval": {"Closed": {"lo": {"Finite": 0}, "hi": {"Finite": 10}}}, "value": "v"}]"#,
+        )
+        .unwrap();
+        // Non-JSON file in the directory.
+        fs::write(dir.join("readme.txt"), "ignore me").unwrap();
+
+        let dir_str = dir.to_str().unwrap();
+        let store = DatasetStore::load_from_dir(dir_str).unwrap();
+        assert!(store.get_chain("ok").is_some());
+        assert!(store.version_at("ok", 5).is_some());
+        assert!(store.get_chain("bad").is_none());
+        assert!(store.get_chain("other").is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_to_dir_creates_missing_nested_directory() {
+        let dir = std::env::temp_dir()
+            .join(format!("tlb-dataset-nested-{}", std::process::id()))
+            .join("a")
+            .join("b");
+        let parent = dir.parent().unwrap().parent().unwrap();
+        let _ = fs::remove_dir_all(parent);
+
+        let mut store = DatasetStore::new();
+        store.add_chain("src_x".to_string(), test_chain());
+
+        let dir_str = dir.to_str().unwrap();
+        store.save_to_dir(dir_str).unwrap();
+        assert!(dir.is_dir());
+        assert!(dir.join("chain_src_x.json").is_file());
+
+        let loaded = DatasetStore::load_from_dir(dir_str).unwrap();
+        assert_eq!(loaded.version_at("src_x", 5).unwrap().value, "v1");
+
+        let _ = fs::remove_dir_all(parent);
+    }
+
+    #[test]
+    fn default_store_is_empty() {
+        let store = DatasetStore::default();
+        assert!(store.get_chain("anything").is_none());
+        assert!(!store.is_complete("anything", 0));
+        assert!(store.version_at("anything", 0).is_none());
+    }
 }

@@ -131,3 +131,215 @@ pub fn check_invariants(manifest: &PipelineManifest) -> InvariantsResult {
 
     result
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tlb_core::Stamp;
+    use tlb_manifest::{
+        Availability, CmpPolicy, DecisionDecl, ModelDecl, OperatorDecl, OperatorKind, Preset,
+        SourceDecl, TaskProfile,
+    };
+
+    fn manifest(
+        sources: Vec<SourceDecl>,
+        operators: Vec<OperatorDecl>,
+        models: Vec<ModelDecl>,
+        decisions: Vec<DecisionDecl>,
+    ) -> PipelineManifest {
+        PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile {
+                preset: Preset::HistoricalReplay,
+                comparison: CmpPolicy::Strict,
+            },
+            sources,
+            operators,
+            models,
+            decisions,
+            vintages: None,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
+        }
+    }
+
+    fn source(id: &str, earliest: Option<i128>, latest: Option<i128>) -> SourceDecl {
+        SourceDecl {
+            id: id.into(),
+            role: None,
+            availability: Availability {
+                earliest: earliest.map(Stamp::new),
+                latest: latest.map(Stamp::new),
+            },
+        }
+    }
+
+    fn decision(
+        id: &str,
+        time: i128,
+        cutoff: Option<i128>,
+        features: &[&str],
+        model: Option<&str>,
+    ) -> DecisionDecl {
+        DecisionDecl {
+            id: id.into(),
+            time: Stamp::new(time),
+            feature_cutoff: cutoff.map(Stamp::new),
+            features: features.iter().map(|s| s.to_string()).collect(),
+            model: model.map(|s| s.to_string()),
+        }
+    }
+
+    #[test]
+    fn empty_manifest_lists_invariants_and_has_no_violations() {
+        let m = manifest(vec![], vec![], vec![], vec![]);
+        let result = check_invariants(&m);
+        assert_eq!(result.invariants.len(), 6);
+        assert!(result.violations.is_empty());
+    }
+
+    #[test]
+    fn new_and_default_are_empty() {
+        let a = InvariantsResult::new();
+        assert!(a.invariants.is_empty());
+        assert!(a.violations.is_empty());
+        let b = InvariantsResult::default();
+        assert!(b.invariants.is_empty());
+        assert!(b.violations.is_empty());
+    }
+
+    #[test]
+    fn clean_manifest_has_no_violations() {
+        let m = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Derive,
+                inputs: vec!["src1".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["op1".into()],
+                fit_completion: Stamp::new(60),
+                deployed: Some(Stamp::new(70)),
+            }],
+            vec![decision("dec1", 100, Some(100), &["op1"], Some("m1"))],
+        );
+        let result = check_invariants(&m);
+        assert!(
+            result.violations.is_empty(),
+            "expected no violations, got {:?}",
+            result.violations
+        );
+    }
+
+    #[test]
+    fn i1_source_without_availability_used_in_feature() {
+        let m = manifest(
+            vec![source("dead", None, None)],
+            vec![],
+            vec![],
+            vec![decision("dec1", 100, Some(100), &["dead"], None)],
+        );
+        let result = check_invariants(&m);
+        assert!(result.violations.iter().any(|v| v.starts_with("I1:")));
+    }
+
+    #[test]
+    fn i2_model_fitted_after_decision() {
+        let m = manifest(
+            vec![],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(150),
+                deployed: Some(Stamp::new(160)),
+            }],
+            vec![decision("dec1", 100, Some(100), &[], Some("m1"))],
+        );
+        let result = check_invariants(&m);
+        assert!(result.violations.iter().any(|v| v.starts_with("I2:")));
+    }
+
+    #[test]
+    fn i3_model_used_as_feature_without_model_ref() {
+        let m = manifest(
+            vec![],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(10),
+                deployed: Some(Stamp::new(20)),
+            }],
+            vec![decision("dec1", 100, Some(100), &["m1"], None)],
+        );
+        let result = check_invariants(&m);
+        assert!(result.violations.iter().any(|v| v.starts_with("I3:")));
+    }
+
+    #[test]
+    fn i4_feature_cutoff_after_decision_time() {
+        let m = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![decision("dec1", 100, Some(150), &["src1"], None)],
+        );
+        let result = check_invariants(&m);
+        assert!(result.violations.iter().any(|v| v.starts_with("I4:")));
+    }
+
+    #[test]
+    fn i5_model_referenced_without_deployment() {
+        let m = manifest(
+            vec![],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(10),
+                deployed: None,
+            }],
+            vec![decision("dec1", 100, Some(100), &[], Some("m1"))],
+        );
+        let result = check_invariants(&m);
+        assert!(result.violations.iter().any(|v| v.starts_with("I5:")));
+    }
+
+    #[test]
+    fn i6_feature_not_corresponding_to_any_id() {
+        let m = manifest(
+            vec![],
+            vec![],
+            vec![],
+            vec![decision("dec1", 100, Some(100), &["ghost"], None)],
+        );
+        let result = check_invariants(&m);
+        assert!(result.violations.iter().any(|v| v.starts_with("I6:")));
+    }
+
+    #[test]
+    fn invariants_result_serde_roundtrip() {
+        let result = check_invariants(&manifest(
+            vec![source("dead", None, None)],
+            vec![],
+            vec![],
+            vec![decision("dec1", 100, Some(100), &["dead"], None)],
+        ));
+        let json = serde_json::to_string(&result).unwrap();
+        let back: InvariantsResult = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.invariants.len(), 6);
+        assert_eq!(back.violations.len(), result.violations.len());
+        assert!(serde_json::from_str::<InvariantsResult>(
+            r#"{"invariants":[],"violations":[],"x":1}"#
+        )
+        .is_err());
+    }
+}

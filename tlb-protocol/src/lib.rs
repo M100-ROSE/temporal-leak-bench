@@ -353,4 +353,170 @@ mod tests {
             .iter()
             .any(|f| f.class == "L9" && f.verdict == Verdict::Violation));
     }
+
+    #[test]
+    fn deploy_after_decision_is_violation() {
+        let manifest = manifest_with_model(50, 100);
+        let mut log = ProtocolLog::new();
+        log.add(event("f1", ProtocolEventKind::ModelFit, 50, "m1"));
+        log.add(event("d1", ProtocolEventKind::ModelDeploy, 150, "m1"));
+        let findings = ProtocolAuditor::audit(&manifest, &log, &ProtocolPolicy::default());
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L9" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn policy_can_disable_violation_rules() {
+        let manifest = manifest_with_model(200, 100);
+        let mut log = ProtocolLog::new();
+        log.add(event("f1", ProtocolEventKind::ModelFit, 200, "m1"));
+        log.add(event("d1", ProtocolEventKind::ModelDeploy, 210, "m1"));
+        let policy = ProtocolPolicy {
+            forbid_fit_after_decision: false,
+            forbid_deploy_after_decision: false,
+            require_events_for_model: true,
+            forbid_deploy_before_fit: false,
+        };
+        let findings = ProtocolAuditor::audit(&manifest, &log, &policy);
+        assert!(
+            findings.is_empty(),
+            "expected no findings, got {:?}",
+            findings
+        );
+    }
+
+    #[test]
+    fn missing_events_tolerated_when_requirement_disabled() {
+        let manifest = manifest_with_model(50, 100);
+        let log = ProtocolLog::new();
+        let policy = ProtocolPolicy {
+            forbid_fit_after_decision: true,
+            forbid_deploy_after_decision: true,
+            require_events_for_model: false,
+            forbid_deploy_before_fit: true,
+        };
+        let findings = ProtocolAuditor::audit(&manifest, &log, &policy);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn events_with_only_other_kinds_do_not_satisfy_fit_deploy_requirement() {
+        let manifest = manifest_with_model(50, 100);
+        let mut log = ProtocolLog::new();
+        log.add(event("o1", ProtocolEventKind::Other, 40, "m1"));
+        log.add(event("o2", ProtocolEventKind::DataRelease, 45, "m1"));
+        let findings = ProtocolAuditor::audit(&manifest, &log, &ProtocolPolicy::default());
+        // No fit/deploy events are present, so the required lifecycle is unverified.
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L9" && f.verdict == Verdict::Indeterminate));
+    }
+
+    #[test]
+    fn decision_without_model_is_ignored() {
+        let mut manifest = manifest_with_model(50, 100);
+        manifest.decisions[0].model = None;
+        let log = ProtocolLog::new();
+        let findings = ProtocolAuditor::audit(&manifest, &log, &ProtocolPolicy::default());
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn legacy_audit_protocol_warns_for_model_without_log() {
+        let manifest = manifest_with_model(50, 100);
+        let warnings = ProtocolAuditor::audit_protocol(&manifest);
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains("m1"));
+        assert!(warnings[0].contains("dec1"));
+
+        let mut no_model = manifest_with_model(50, 100);
+        no_model.decisions[0].model = None;
+        assert!(ProtocolAuditor::audit_protocol(&no_model).is_empty());
+    }
+
+    #[test]
+    fn new_and_default_auditor_exist() {
+        let _ = ProtocolAuditor::new();
+        fn assert_default<T: Default>() {}
+        assert_default::<ProtocolAuditor>();
+    }
+
+    #[test]
+    fn jsonl_parser_skips_blank_lines_and_reports_bad_line() {
+        let mut log = ProtocolLog::new();
+        log.add(event("f1", ProtocolEventKind::ModelFit, 50, "m1"));
+        let jsonl = log.to_jsonl();
+        let padded = format!("\n{}\n\n", jsonl.trim_end());
+        let parsed = ProtocolLog::from_jsonl(&padded).unwrap();
+        assert_eq!(parsed.events.len(), 1);
+
+        let err = ProtocolLog::from_jsonl("not-json\n").unwrap_err();
+        assert!(err.contains("line 1"), "unexpected error: {}", err);
+    }
+
+    #[test]
+    fn jsonl_sort_tiebreak_by_id_and_events_for_filters() {
+        let mut log = ProtocolLog::new();
+        log.add(event("b", ProtocolEventKind::ModelFit, 10, "m1"));
+        log.add(event("a", ProtocolEventKind::ModelFit, 10, "m1"));
+        log.add(event("c", ProtocolEventKind::ModelFit, 20, "m2"));
+
+        let lines = log.to_jsonl();
+        let first = lines.lines().next().unwrap();
+        assert!(
+            first.contains("\"a\""),
+            "expected id 'a' first, got {}",
+            first
+        );
+
+        assert_eq!(log.events_for("m1").len(), 2);
+        assert!(log.events_for("m2").len() == 1);
+        assert!(log.events_for("missing").is_empty());
+    }
+
+    #[test]
+    fn log_save_and_load_roundtrip() {
+        let path =
+            std::env::temp_dir().join(format!("tlb-protocol-log-{}.jsonl", std::process::id()));
+        let path_str = path.to_str().unwrap();
+
+        let mut log = ProtocolLog::new();
+        log.add(event("f1", ProtocolEventKind::ModelFit, 50, "m1"));
+        log.add(event("dec1", ProtocolEventKind::Decision, 100, "dec1"));
+        log.save(path_str).unwrap();
+
+        let loaded = ProtocolLog::load(path_str).unwrap();
+        assert_eq!(loaded.events.len(), 2);
+        assert_eq!(loaded.events[0].kind, ProtocolEventKind::ModelFit);
+        assert_eq!(loaded.events[0].subject, "m1");
+
+        let missing = ProtocolLog::load("/this/path/does/not/exist.jsonl");
+        assert!(missing.is_err());
+
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn policy_serde_defaults_all_flags_true() {
+        let policy: ProtocolPolicy = serde_json::from_str("{}").unwrap();
+        assert!(policy.forbid_fit_after_decision);
+        assert!(policy.forbid_deploy_after_decision);
+        assert!(policy.require_events_for_model);
+        assert!(policy.forbid_deploy_before_fit);
+
+        let custom: ProtocolPolicy =
+            serde_json::from_str(r#"{"forbid_fit_after_decision": false}"#).unwrap();
+        assert!(!custom.forbid_fit_after_decision);
+        assert!(custom.forbid_deploy_after_decision);
+    }
+
+    #[test]
+    fn event_note_is_optional_in_json() {
+        let ev: ProtocolEvent =
+            serde_json::from_str(r#"{"id":"e1","kind":"data_release","at":10,"subject":"s1"}"#)
+                .unwrap();
+        assert_eq!(ev.kind, ProtocolEventKind::DataRelease);
+        assert!(ev.note.is_none());
+    }
 }

@@ -68,11 +68,14 @@ impl Default for Assurance {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tlb_manifest::{CmpPolicy, Preset, TaskProfile};
+    use tlb_core::Stamp;
+    use tlb_manifest::{
+        Availability, CmpPolicy, DecisionDecl, OperatorDecl, OperatorKind, Preset, SourceDecl,
+        TaskProfile, VintageSource,
+    };
 
-    #[test]
-    fn bug6_manifest_without_decisions_must_not_pass() {
-        let manifest = tlb_manifest::PipelineManifest {
+    fn base_manifest() -> tlb_manifest::PipelineManifest {
+        tlb_manifest::PipelineManifest {
             schema_version: 1,
             task: TaskProfile {
                 preset: Preset::HistoricalReplay,
@@ -86,11 +89,135 @@ mod tests {
             protocol_log: None,
             order_by: None,
             label_availability: None,
-        };
+        }
+    }
+
+    fn source(id: &str, earliest: Option<i128>, latest: Option<i128>) -> SourceDecl {
+        SourceDecl {
+            id: id.into(),
+            role: None,
+            availability: Availability {
+                earliest: earliest.map(Stamp::new),
+                latest: latest.map(Stamp::new),
+            },
+        }
+    }
+
+    fn decision(id: &str, time: i128, features: &[&str]) -> DecisionDecl {
+        DecisionDecl {
+            id: id.into(),
+            time: Stamp::new(time),
+            feature_cutoff: Some(Stamp::new(time)),
+            features: features.iter().map(|s| s.to_string()).collect(),
+            model: None,
+        }
+    }
+
+    fn clean_manifest() -> tlb_manifest::PipelineManifest {
+        let mut manifest = base_manifest();
+        manifest.sources = vec![source("src1", Some(0), Some(50))];
+        manifest.decisions = vec![decision("dec1", 100, &["src1"])];
+        manifest
+    }
+
+    fn leaking_manifest() -> tlb_manifest::PipelineManifest {
+        let mut manifest = base_manifest();
+        manifest.sources = vec![source("src1", Some(0), Some(200))];
+        manifest.decisions = vec![decision("dec1", 100, &["src1"])];
+        manifest
+    }
+
+    #[test]
+    fn bug6_manifest_without_decisions_must_not_pass() {
+        let manifest = base_manifest();
         let result = Assurance::certify(&manifest);
         assert!(
             result.is_err(),
             "bug6: manifesto sem decisões não pode dar PASS"
         );
+    }
+
+    #[test]
+    fn certify_clean_manifest_passes() {
+        let result = Assurance::certify(&clean_manifest());
+        assert_eq!(result, Ok("PASS".to_string()));
+    }
+
+    #[test]
+    fn certify_violation_returns_err() {
+        let result = Assurance::certify(&leaking_manifest());
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("violations"));
+    }
+
+    #[test]
+    fn certify_indeterminate_returns_err() {
+        let mut manifest = base_manifest();
+        manifest.sources = vec![source("series", Some(0), Some(50))];
+        manifest.decisions = vec![decision("dec1", 100, &["series"])];
+        manifest.vintages = Some(vec![VintageSource {
+            id: "series".into(),
+            path: "vintages".into(),
+            release_field: String::new(),
+            valid_from_field: String::new(),
+            valid_to_field: String::new(),
+            value_field: String::new(),
+        }]);
+        let result = Assurance::certify(&manifest);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("indeterminate"));
+    }
+
+    #[test]
+    fn certify_indeterminate_from_opaque_feature_does_not_pass() {
+        let mut manifest = base_manifest();
+        manifest.operators = vec![OperatorDecl {
+            id: "op1".into(),
+            kind: OperatorKind::Opaque,
+            inputs: vec![],
+            max_delay_seconds: 0,
+            closed_at: None,
+            lateness: None,
+            branches: None,
+        }];
+        manifest.decisions = vec![decision("dec1", 100, &["op1"])];
+        let result = Assurance::certify(&manifest);
+        assert!(result.is_err());
+    }
+
+    #[test]
+    fn coverage_zero_when_no_decisions() {
+        assert_eq!(Assurance::compute_coverage(&base_manifest()), 0.0);
+    }
+
+    #[test]
+    fn coverage_zero_for_clean_manifest() {
+        assert_eq!(Assurance::compute_coverage(&clean_manifest()), 0.0);
+    }
+
+    #[test]
+    fn coverage_full_for_leaking_manifest() {
+        assert_eq!(Assurance::compute_coverage(&leaking_manifest()), 100.0);
+    }
+
+    #[test]
+    fn coverage_partial_for_mixed_decisions() {
+        let mut manifest = base_manifest();
+        manifest.sources = vec![source("future", Some(0), Some(200))];
+        manifest.decisions = vec![
+            decision("dec1", 100, &["future"]),
+            decision("dec2", 100, &[]),
+        ];
+        assert_eq!(Assurance::compute_coverage(&manifest), 50.0);
+    }
+
+    #[test]
+    fn assurance_new_and_default() {
+        let a = Assurance::new();
+        assert_eq!(a.coverage_percent, 0.0);
+        assert!(!a.verified);
+        let b = Assurance::default();
+        assert_eq!(b.coverage_percent, 0.0);
+        assert!(!b.verified);
     }
 }

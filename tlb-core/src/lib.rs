@@ -198,5 +198,128 @@ mod tests {
             Ext::Finite(Stamp::new(1)).cmp(&Ext::PosInf),
             std::cmp::Ordering::Less
         );
+        assert_eq!(Ext::NegInf.cmp(&Ext::NegInf), std::cmp::Ordering::Equal);
+        assert_eq!(Ext::PosInf.cmp(&Ext::PosInf), std::cmp::Ordering::Equal);
+        assert_eq!(
+            Ext::PosInf.cmp(&Ext::Finite(Stamp::new(1))),
+            std::cmp::Ordering::Greater
+        );
+        assert_eq!(
+            Ext::Finite(Stamp::new(1)).cmp(&Ext::NegInf),
+            std::cmp::Ordering::Greater
+        );
+    }
+
+    #[test]
+    fn verdict_display_matches_contract() {
+        assert_eq!(Verdict::CertifiedSafe.to_string(), "PASS");
+        assert_eq!(Verdict::Violation.to_string(), "FAIL");
+        assert_eq!(Verdict::Indeterminate.to_string(), "IND");
+        assert_eq!(Verdict::StructuralProof.to_string(), "PROOF");
+    }
+
+    #[test]
+    fn interval_helpers_cover_all_variants() {
+        assert_eq!(Interval::always().lo(), Ext::NegInf);
+        assert_eq!(Interval::always().hi(), Ext::NegInf);
+        assert_eq!(Interval::never().lo(), Ext::NegInf);
+        assert_eq!(Interval::never().hi(), Ext::PosInf);
+        assert_eq!(Interval::unknown().lo(), Ext::PosInf);
+        assert_eq!(Interval::unknown().hi(), Ext::PosInf);
+
+        let inverted = Interval::closed(Ext::Finite(Stamp::new(10)), Ext::Finite(Stamp::new(5)));
+        assert_eq!(inverted, Interval::Unknown);
+    }
+
+    #[test]
+    fn stamp_constructors() {
+        assert_eq!(Stamp::epoch().0, 0);
+        assert_eq!(Stamp::day(1).0, 86_400_000_000_000);
+        assert_eq!(Stamp::new(7).0, 7);
+    }
+
+    #[test]
+    fn vintage_chain_empty_chain_is_never_complete() {
+        let chain = VintageChain::new();
+        assert!(chain.version_at(0).is_none());
+        assert!(!chain.is_complete(0));
+    }
+
+    #[test]
+    fn vintage_chain_respects_release_time_and_valid_interval() {
+        let mut chain = VintageChain::new();
+        chain.add(Vintage {
+            release_time: 10,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(5)),
+                Ext::Finite(Stamp::new(15)),
+            ),
+            value: "a".into(),
+        });
+
+        // Not released yet at t=9.
+        assert!(chain.version_at(9).is_none());
+        // Released and valid at t=10 and t=15.
+        assert_eq!(chain.version_at(10).unwrap().value, "a");
+        assert_eq!(chain.version_at(15).unwrap().value, "a");
+        assert!(chain.is_complete(15));
+        // Outside the valid interval.
+        assert!(chain.version_at(16).is_none());
+        assert!(!chain.is_complete(4));
+    }
+
+    #[test]
+    fn vintage_chain_returns_latest_released_matching_revision() {
+        let mut chain = VintageChain::new();
+        chain.add(Vintage {
+            release_time: 5,
+            valid_interval: Interval::closed(Ext::NegInf, Ext::PosInf),
+            value: "v1".into(),
+        });
+        chain.add(Vintage {
+            release_time: 20,
+            valid_interval: Interval::closed(Ext::NegInf, Ext::PosInf),
+            value: "v2".into(),
+        });
+
+        assert_eq!(chain.version_at(10).unwrap().value, "v1");
+        assert_eq!(chain.version_at(25).unwrap().value, "v2");
+    }
+
+    #[test]
+    fn vintage_chain_non_closed_interval_never_matches() {
+        let mut chain = VintageChain::new();
+        chain.add(Vintage {
+            release_time: 0,
+            valid_interval: Interval::Always,
+            value: "w".into(),
+        });
+        assert!(chain.version_at(0).is_none());
+    }
+
+    #[test]
+    fn finding_serde_roundtrip_uses_verdict_names() {
+        let finding = Finding {
+            class: "L5".into(),
+            verdict: Verdict::StructuralProof,
+            decision_id: Some("d1".into()),
+        };
+        let json = serde_json::to_string(&finding).unwrap();
+        assert!(json.contains("\"StructuralProof\""));
+        assert!(json.contains("\"L5\""));
+        let back: Finding = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, finding);
+
+        // decision_id is optional when absent.
+        let minimal: Finding =
+            serde_json::from_str(r#"{"class":"L1","verdict":"Violation"}"#).unwrap();
+        assert!(minimal.decision_id.is_none());
+        assert_eq!(minimal.verdict, Verdict::Violation);
+
+        // Unknown fields are rejected.
+        assert!(serde_json::from_str::<Finding>(
+            r#"{"class":"L1","verdict":"Violation","extra":true}"#
+        )
+        .is_err());
     }
 }

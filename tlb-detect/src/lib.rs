@@ -1278,4 +1278,621 @@ mod tests {
             .iter()
             .any(|f| f.class == "L10" && f.verdict == Verdict::Indeterminate));
     }
+
+    // --- Edge cases and helper coverage ---
+
+    #[test]
+    fn verify_dependency_handles_missing_and_infinite_bounds() {
+        let mut intervals = HashMap::new();
+        intervals.insert(
+            "ok".to_string(),
+            Interval::Closed {
+                lo: Ext::Finite(Stamp::new(0)),
+                hi: Ext::Finite(Stamp::new(50)),
+            },
+        );
+        intervals.insert(
+            "pos".to_string(),
+            Interval::Closed {
+                lo: Ext::Finite(Stamp::new(0)),
+                hi: Ext::PosInf,
+            },
+        );
+        intervals.insert("unknown".to_string(), Interval::Unknown);
+
+        assert!(verify_dependency(&intervals, "ok", 100, CmpPolicy::Strict));
+        assert!(verify_dependency(&intervals, "ok", 50, CmpPolicy::Weak));
+        assert!(!verify_dependency(&intervals, "ok", 50, CmpPolicy::Strict));
+        assert!(!verify_dependency(&intervals, "ok", 49, CmpPolicy::Weak));
+        assert!(!verify_dependency(
+            &intervals,
+            "pos",
+            100,
+            CmpPolicy::Strict
+        ));
+        assert!(!verify_dependency(
+            &intervals,
+            "unknown",
+            100,
+            CmpPolicy::Strict
+        ));
+        assert!(!verify_dependency(
+            &intervals,
+            "missing",
+            100,
+            CmpPolicy::Weak
+        ));
+    }
+
+    #[test]
+    fn verify_model_input_edge_cases() {
+        let mut intervals = HashMap::new();
+        intervals.insert(
+            "finite".to_string(),
+            Interval::Closed {
+                lo: Ext::Finite(Stamp::new(10)),
+                hi: Ext::PosInf,
+            },
+        );
+        intervals.insert(
+            "neg_inf".to_string(),
+            Interval::Closed {
+                lo: Ext::NegInf,
+                hi: Ext::PosInf,
+            },
+        );
+        intervals.insert(
+            "pos_inf".to_string(),
+            Interval::Closed {
+                lo: Ext::PosInf,
+                hi: Ext::PosInf,
+            },
+        );
+        intervals.insert("unknown".to_string(), Interval::Unknown);
+
+        assert!(verify_model_input(
+            &intervals,
+            "finite",
+            10,
+            CmpPolicy::Strict
+        ));
+        assert!(!verify_model_input(
+            &intervals,
+            "finite",
+            9,
+            CmpPolicy::Strict
+        ));
+        assert!(verify_model_input(
+            &intervals,
+            "neg_inf",
+            0,
+            CmpPolicy::Strict
+        ));
+        assert!(!verify_model_input(
+            &intervals,
+            "pos_inf",
+            100,
+            CmpPolicy::Strict
+        ));
+        assert!(!verify_model_input(
+            &intervals,
+            "unknown",
+            100,
+            CmpPolicy::Strict
+        ));
+        assert!(!verify_model_input(
+            &intervals,
+            "missing",
+            100,
+            CmpPolicy::Strict
+        ));
+    }
+
+    #[test]
+    fn verify_decision_time_edge_cases() {
+        assert!(verify_decision_time(50, Some(60), 100, CmpPolicy::Strict));
+        assert!(!verify_decision_time(100, Some(60), 100, CmpPolicy::Strict));
+        assert!(verify_decision_time(100, Some(100), 100, CmpPolicy::Weak));
+        assert!(!verify_decision_time(50, None, 100, CmpPolicy::Strict));
+        assert!(!verify_decision_time(50, Some(100), 100, CmpPolicy::Strict));
+        assert!(verify_decision_time(50, Some(100), 100, CmpPolicy::Weak));
+        assert!(!verify_decision_time(50, Some(40), 100, CmpPolicy::Strict));
+    }
+
+    #[test]
+    fn l1_weak_policy_allows_equal_latest() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(100))],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: None,
+                features: vec!["src1".into()],
+                model: None,
+            }],
+            CmpPolicy::Weak,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "unexpected findings: {:?}", findings);
+    }
+
+    #[test]
+    fn l1_second_feature_leaks_after_clean_first_feature() {
+        let manifest = build_manifest(
+            vec![("past", Some(0), Some(50)), ("future", Some(0), Some(200))],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["past".into(), "future".into()],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l1(&manifest);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L1" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l1_missing_feature_is_a_violation() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["ghost".into()],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l1(&manifest);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L1" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l2_missing_deployed_is_violation() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(50),
+                deployed: None,
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l2(&manifest);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L2" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l2_deployed_after_decision_is_violation() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(50),
+                deployed: Some(Stamp::new(150)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l2(&manifest);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L2" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l2_weak_policy_allows_equal_fit_and_deploy_times() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(100))],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(100),
+                deployed: Some(Stamp::new(100)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: None,
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Weak,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "unexpected findings: {:?}", findings);
+    }
+
+    #[test]
+    fn l2_strict_policy_rejects_equal_fit_time() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(100),
+                deployed: Some(Stamp::new(100)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l2(&manifest);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L2" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l2_model_input_with_neg_inf_start_is_available() {
+        let manifest = build_manifest(
+            vec![("src1", None, Some(50))],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(60),
+                deployed: Some(Stamp::new(70)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "unexpected findings: {:?}", findings);
+    }
+
+    #[test]
+    fn l3_clean_and_positive() {
+        let clean = build_manifest(
+            vec![("src1", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["src1".into()],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        assert!(StructuralDetector::detect_l3(&clean, None).is_empty());
+
+        let future = build_manifest(
+            vec![("src1", Some(0), Some(200))],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["src1".into()],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l3(&future, None);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L3" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l5_chain_without_covering_revision_is_indeterminate() {
+        let manifest = manifest_with_vintage_feature();
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        chain.add(tlb_core::Vintage {
+            release_time: 10,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(50)),
+            ),
+            value: "v1".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L5" && f.verdict == Verdict::Indeterminate));
+    }
+
+    #[test]
+    fn l5_stale_consumed_revision_is_structural_proof() {
+        let manifest = manifest_with_vintage_feature();
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        chain.add(tlb_core::Vintage {
+            release_time: 50,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v1".into(),
+        });
+        chain.add(tlb_core::Vintage {
+            release_time: 150,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v2".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L5" && f.verdict == Verdict::StructuralProof));
+    }
+
+    #[test]
+    fn l5_model_input_revisable_is_checked() {
+        let mut manifest = build_manifest(
+            vec![("series", Some(0), Some(50))],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["series".into()],
+                fit_completion: Stamp::new(60),
+                deployed: Some(Stamp::new(70)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        manifest.vintages = Some(vec![vintage_source("series")]);
+
+        // No dataset: chain absent -> Indeterminate.
+        let findings = StructuralDetector::detect_l5(&manifest, None);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L5" && f.verdict == Verdict::Indeterminate));
+
+        // Dataset with a valid chain covering the decision instant -> clean.
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        chain.add(tlb_core::Vintage {
+            release_time: 50,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v1".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
+        assert!(findings.is_empty(), "unexpected findings: {:?}", findings);
+    }
+
+    #[test]
+    fn l5_revisable_model_id_is_checked() {
+        let mut manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m_rev".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(60),
+                deployed: Some(Stamp::new(70)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m_rev".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        manifest.vintages = Some(vec![vintage_source("m_rev")]);
+        let findings = StructuralDetector::detect_l5(&manifest, None);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L5" && f.verdict == Verdict::Indeterminate));
+    }
+
+    #[test]
+    fn l6_transitive_label_through_operator_is_violation() {
+        let json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [ { "id": "target", "role": "label", "availability": { "earliest": 0, "latest": 50 } } ],
+            "operators": [ { "id": "op1", "kind": "derive", "inputs": ["target"] } ],
+            "models": [],
+            "decisions": [ { "id": "dec1", "time": 100, "feature_cutoff": 100, "features": ["op1"] } ]
+        }"#;
+        let manifest: PipelineManifest = from_str(json).unwrap();
+        let findings = StructuralDetector::detect_l6(&manifest);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L6" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l7_clean_and_positive() {
+        let clean: PipelineManifest = from_str(
+            r#"{
+                "schema_version": 1,
+                "task": { "preset": "historical_replay", "comparison": "strict" },
+                "sources": [ { "id": "target", "role": "label", "availability": { "earliest": 0, "latest": 50 } } ],
+                "operators": [],
+                "models": [],
+                "decisions": [ { "id": "dec1", "time": 100, "feature_cutoff": 100, "features": ["target"] } ]
+            }"#,
+        )
+        .unwrap();
+        assert!(StructuralDetector::detect_l7(&clean, None).is_empty());
+
+        let positive: PipelineManifest = from_str(
+            r#"{
+                "schema_version": 1,
+                "task": { "preset": "historical_replay", "comparison": "strict" },
+                "sources": [ { "id": "target", "role": "label", "availability": { "earliest": 0, "latest": 200 } } ],
+                "operators": [],
+                "models": [],
+                "decisions": [ { "id": "dec1", "time": 100, "feature_cutoff": 100, "features": ["target"] } ]
+            }"#,
+        )
+        .unwrap();
+        let findings = StructuralDetector::detect_l7(&positive, None);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L7" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l8_clean_and_positive() {
+        let clean = build_manifest(
+            vec![("src1", Some(0), Some(50))],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(60),
+                deployed: Some(Stamp::new(70)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        assert!(StructuralDetector::detect_l8(&clean, None).is_empty());
+
+        let positive = build_manifest(
+            vec![("src1", Some(0), Some(200))],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(60),
+                deployed: Some(Stamp::new(70)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l8(&positive, None);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L8" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn l10_clean_with_few_inputs() {
+        let manifest = build_manifest(
+            vec![
+                ("a", Some(0), Some(50)),
+                ("b", Some(0), Some(50)),
+                ("c", Some(0), Some(50)),
+            ],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Conditional,
+                inputs: vec!["a".into(), "b".into(), "c".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        assert!(StructuralDetector::detect_l10(&manifest, None).is_empty());
+    }
+
+    #[test]
+    fn l9_stub_returns_no_findings() {
+        let manifest = manifest_with_vintage_feature();
+        assert!(StructuralDetector::detect_l9(&manifest).is_empty());
+    }
+
+    #[test]
+    fn run_checks_with_store_runs_l5() {
+        let manifest = manifest_with_vintage_feature();
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        chain.add(tlb_core::Vintage {
+            release_time: 150,
+            valid_interval: Interval::point(Stamp::new(100)),
+            value: "revised".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        let findings = StructuralDetector::run_checks(&manifest, Some(&store));
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L5" && f.verdict == Verdict::StructuralProof));
+    }
+
+    #[test]
+    fn detector_new_and_default() {
+        let _ = StructuralDetector::new();
+        fn assert_default<T: Default>() {}
+        assert_default::<StructuralDetector>();
+    }
 }

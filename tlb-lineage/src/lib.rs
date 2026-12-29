@@ -416,4 +416,289 @@ mod tests {
             );
         }
     }
+
+    fn manifest(
+        sources: Vec<SourceDecl>,
+        operators: Vec<OperatorDecl>,
+        models: Vec<ModelDecl>,
+        decisions: Vec<DecisionDecl>,
+    ) -> tlb_manifest::PipelineManifest {
+        tlb_manifest::PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile {
+                preset: Preset::HistoricalReplay,
+                comparison: CmpPolicy::Strict,
+            },
+            sources,
+            operators,
+            models,
+            decisions,
+            vintages: None,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
+        }
+    }
+
+    fn source(id: &str, earliest: Option<i128>, latest: Option<i128>) -> SourceDecl {
+        SourceDecl {
+            id: id.into(),
+            role: None,
+            availability: Availability {
+                earliest: earliest.map(Stamp::new),
+                latest: latest.map(Stamp::new),
+            },
+        }
+    }
+
+    fn op(id: &str, kind: OperatorKind, inputs: &[&str]) -> OperatorDecl {
+        OperatorDecl {
+            id: id.into(),
+            kind,
+            inputs: inputs.iter().map(|s| s.to_string()).collect(),
+            max_delay_seconds: 0,
+            closed_at: None,
+            lateness: None,
+            branches: None,
+        }
+    }
+
+    fn model(id: &str, inputs: &[&str], fit: i128, deployed: Option<i128>) -> ModelDecl {
+        ModelDecl {
+            id: id.into(),
+            inputs: inputs.iter().map(|s| s.to_string()).collect(),
+            fit_completion: Stamp::new(fit),
+            deployed: deployed.map(Stamp::new),
+        }
+    }
+
+    fn decision(id: &str, time: i128, features: &[&str], model: Option<&str>) -> DecisionDecl {
+        DecisionDecl {
+            id: id.into(),
+            time: Stamp::new(time),
+            feature_cutoff: Some(Stamp::new(time)),
+            features: features.iter().map(|s| s.to_string()).collect(),
+            model: model.map(|s| s.to_string()),
+        }
+    }
+
+    #[test]
+    fn validate_clean_manifest_ok() {
+        let m = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![op("op1", OperatorKind::Derive, &["src1"])],
+            vec![model("m1", &["op1"], 60, Some(70))],
+            vec![decision("dec1", 100, &["op1"], Some("m1"))],
+        );
+        assert!(Lineage::validate(&m).is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_duplicate_source_id() {
+        let m = manifest(
+            vec![
+                source("src1", Some(0), Some(50)),
+                source("src1", Some(0), Some(50)),
+            ],
+            vec![],
+            vec![],
+            vec![],
+        );
+        let err = Lineage::validate(&m).unwrap_err();
+        assert!(err.contains("duplicate source id"), "got {}", err);
+    }
+
+    #[test]
+    fn validate_rejects_duplicate_operator_model_and_decision_ids() {
+        let dup_op = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![
+                op("op1", OperatorKind::Derive, &["src1"]),
+                op("op1", OperatorKind::Derive, &["src1"]),
+            ],
+            vec![],
+            vec![],
+        );
+        assert!(Lineage::validate(&dup_op)
+            .unwrap_err()
+            .contains("duplicate operator id"));
+
+        let dup_model = manifest(
+            vec![],
+            vec![],
+            vec![model("m1", &[], 1, Some(2)), model("m1", &[], 1, Some(2))],
+            vec![],
+        );
+        assert!(Lineage::validate(&dup_model)
+            .unwrap_err()
+            .contains("duplicate model id"));
+
+        let dup_decision = manifest(
+            vec![],
+            vec![],
+            vec![],
+            vec![
+                decision("dec1", 10, &[], None),
+                decision("dec1", 20, &[], None),
+            ],
+        );
+        assert!(Lineage::validate(&dup_decision)
+            .unwrap_err()
+            .contains("duplicate decision id"));
+    }
+
+    #[test]
+    fn validate_rejects_unknown_operator_input() {
+        let m = manifest(
+            vec![],
+            vec![op("op1", OperatorKind::Derive, &["ghost"])],
+            vec![],
+            vec![],
+        );
+        let err = Lineage::validate(&m).unwrap_err();
+        assert!(err.contains("unknown reference in operator"), "got {}", err);
+    }
+
+    #[test]
+    fn validate_rejects_unknown_model_input() {
+        let m = manifest(
+            vec![],
+            vec![],
+            vec![model("m1", &["ghost"], 10, Some(20))],
+            vec![],
+        );
+        let err = Lineage::validate(&m).unwrap_err();
+        assert!(err.contains("unknown reference in model"), "got {}", err);
+    }
+
+    #[test]
+    fn validate_rejects_operator_cycle() {
+        let m = manifest(
+            vec![],
+            vec![
+                op("op1", OperatorKind::Derive, &["op2"]),
+                op("op2", OperatorKind::Derive, &["op1"]),
+            ],
+            vec![],
+            vec![],
+        );
+        let err = Lineage::validate(&m).unwrap_err();
+        assert!(err.contains("cycle"), "got {}", err);
+    }
+
+    #[test]
+    fn has_cycle_detects_and_clears() {
+        let acyclic = vec![
+            op("op1", OperatorKind::Derive, &[]),
+            op("op2", OperatorKind::Derive, &["op1"]),
+        ];
+        assert!(!Lineage::has_cycle(&acyclic));
+
+        let cyclic = vec![
+            op("op1", OperatorKind::Derive, &["op2"]),
+            op("op2", OperatorKind::Derive, &["op1"]),
+        ];
+        assert!(Lineage::has_cycle(&cyclic));
+    }
+
+    #[test]
+    fn topological_order_places_dependencies_first() {
+        let ops = vec![
+            op("op2", OperatorKind::Derive, &["op1"]),
+            op("op1", OperatorKind::Derive, &["src1"]),
+        ];
+        let ordered = Lineage::topological_order(&ops);
+        let ids: Vec<&str> = ordered.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids, vec!["op1", "op2"]);
+    }
+
+    #[test]
+    fn compute_intervals_maps_sources_operators_models_decisions() {
+        let m = manifest(
+            vec![
+                source("src1", Some(10), Some(20)),
+                source("src_unbounded", None, None),
+            ],
+            vec![
+                op("op_derive", OperatorKind::Derive, &["src1"]),
+                op("op_window", OperatorKind::Window, &["src1"]),
+            ],
+            vec![model("m1", &["src1"], 40, Some(50))],
+            vec![decision("dec1", 100, &[], None)],
+        );
+        let intervals = Lineage::compute_intervals(&m);
+
+        assert_eq!(
+            intervals.get("src1"),
+            Some(&Interval::Closed {
+                lo: Ext::Finite(Stamp::new(10)),
+                hi: Ext::Finite(Stamp::new(20)),
+            })
+        );
+        assert_eq!(
+            intervals.get("op_derive"),
+            Some(&Interval::Closed {
+                lo: Ext::Finite(Stamp::new(10)),
+                hi: Ext::Finite(Stamp::new(20)),
+            })
+        );
+        // Non-Derive operators are not inserted into the map.
+        assert!(!intervals.contains_key("op_window"));
+        assert_eq!(
+            intervals.get("src_unbounded"),
+            Some(&Interval::Closed {
+                lo: Ext::NegInf,
+                hi: Ext::PosInf,
+            })
+        );
+        assert_eq!(
+            intervals.get("m1"),
+            Some(&Interval::Closed {
+                lo: Ext::Finite(Stamp::new(40)),
+                hi: Ext::PosInf,
+            })
+        );
+        assert_eq!(
+            intervals.get("dec1"),
+            Some(&Interval::Closed {
+                lo: Ext::Finite(Stamp::new(100)),
+                hi: Ext::PosInf,
+            })
+        );
+    }
+
+    #[test]
+    fn derive_over_unknown_or_non_derive_input_is_unknown() {
+        let m = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![
+                op("op_window", OperatorKind::Window, &["src1"]),
+                op("op_derive", OperatorKind::Derive, &["op_window"]),
+            ],
+            vec![],
+            vec![],
+        );
+        let intervals = Lineage::compute_intervals(&m);
+        assert_eq!(intervals.get("op_derive"), Some(&Interval::Unknown));
+    }
+
+    #[test]
+    fn derive_with_no_inputs_is_unknown() {
+        let m = manifest(
+            vec![],
+            vec![op("op_empty", OperatorKind::Derive, &[])],
+            vec![],
+            vec![],
+        );
+        let intervals = Lineage::compute_intervals(&m);
+        // Empty inputs start as lo=PosInf / hi=NegInf -> inverted -> Unknown.
+        assert_eq!(intervals.get("op_empty"), Some(&Interval::Unknown));
+    }
+
+    #[test]
+    fn new_and_default_lineage_exist() {
+        let _ = Lineage::new();
+        fn assert_default<T: Default>() {}
+        assert_default::<Lineage>();
+    }
 }
