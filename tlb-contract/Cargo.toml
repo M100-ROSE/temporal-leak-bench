@@ -7,4 +7,3 @@ edition = "2021"
 serde = { version = "1", features = ["derive"] }
 tlb-core = { path = "../tlb-core" }
 tlb-manifest = { path = "../tlb-manifest" }
-tlb-lineage = { path = "../tlb-lineage" }

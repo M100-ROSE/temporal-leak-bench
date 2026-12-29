@@ -9,7 +9,7 @@
       "id": "src1",
       "availability": {
         "earliest": 0,
-        "latest": 1000
+        "latest": 50
       }
     }
   ],
@@ -18,7 +18,8 @@
     {
       "id": "model1",
       "inputs": ["src1"],
-      "fit_completion": 50
+      "fit_completion": 50,
+      "deployed": 60
     }
   ],
   "decisions": [

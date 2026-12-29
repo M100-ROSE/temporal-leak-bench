@@ -8,10 +8,18 @@ pub struct Availability {
     pub latest: Option<Stamp>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceRole {
+    Label,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct SourceDecl {
     pub id: String,
+    #[serde(default)]
+    pub role: Option<SourceRole>,
     pub availability: Availability,
 }
 

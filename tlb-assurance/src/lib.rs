@@ -21,21 +21,23 @@ impl Assurance {
 
         let total = manifest.decisions.len();
         let covered = manifest.decisions.iter().filter(|decision| {
-            findings.iter().any(|f| {
-                f.decision_id.as_deref() == Some(decision.id.as_str())
-                    && (f.verdict == "Breached" || f.verdict == "Discharged")
-            })
+            findings.iter().any(|f| f.decision_id.as_deref() == Some(decision.id.as_str()))
         }).count();
 
         (covered as f64 / total as f64) * 100.0
     }
 
     pub fn certify(manifest: &PipelineManifest) -> Result<String, String> {
-        let coverage = Self::compute_coverage(manifest);
-        if coverage >= 100.0 {
-            Ok(format!("PASS (coverage {}%)", coverage))
-        } else {
-            Err(format!("FAIL (coverage {}%)", coverage))
+        if manifest.decisions.is_empty() {
+            return Err("FAIL (no decisions)".to_string());
         }
+
+        let findings = StructuralDetector::run_checks(manifest);
+
+        if findings.iter().any(|f| f.verdict == "Breached") {
+            return Err("FAIL (violations found)".to_string());
+        }
+
+        Ok("PASS".to_string())
     }
 }

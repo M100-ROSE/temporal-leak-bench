@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use tlb_manifest::PipelineManifest;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -90,12 +91,23 @@ pub fn check_invariants(manifest: &PipelineManifest) -> InvariantsResult {
         }
     }
 
-    // I6: all features used in decisions must exist as source ids.
+    // I6: all features used in decisions must exist as source, operator, or model id.
+    let mut all_ids: HashSet<&str> = HashSet::new();
+    for s in &manifest.sources {
+        all_ids.insert(s.id.as_str());
+    }
+    for o in &manifest.operators {
+        all_ids.insert(o.id.as_str());
+    }
+    for m in &manifest.models {
+        all_ids.insert(m.id.as_str());
+    }
+
     for decision in &manifest.decisions {
         for feature in &decision.features {
-            if !manifest.sources.iter().any(|s| s.id == *feature) {
+            if !all_ids.contains(feature.as_str()) {
                 result.violations.push(format!(
-                    "I6: feature '{}' used in decision '{}' does not correspond to any source",
+                    "I6: feature '{}' used in decision '{}' does not correspond to any source, operator, or model",
                     feature, decision.id
                 ));
             }

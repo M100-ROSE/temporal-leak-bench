@@ -4,7 +4,16 @@
     "preset": "historical_replay",
     "comparison": "strict"
   },
-  "sources": [],
+  "sources": [
+    {
+      "id": "target",
+      "role": "label",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    }
+  ],
   "operators": [],
   "models": [],
   "decisions": [
@@ -12,7 +21,7 @@
       "id": "dec1",
       "time": 100,
       "feature_cutoff": 100,
-      "features": ["label"]
+      "features": ["target"]
     }
   ]
 }

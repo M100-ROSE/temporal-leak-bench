@@ -151,6 +151,7 @@ dependencies = [
  "tlb-assurance",
  "tlb-core",
  "tlb-detect",
+ "tlb-lineage",
  "tlb-manifest",
  "tlb-report",
 ]
@@ -161,7 +162,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "tlb-core",
- "tlb-lineage",
  "tlb-manifest",
 ]
 
@@ -185,6 +185,7 @@ dependencies = [
 name = "tlb-detect"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tlb-core",
  "tlb-lineage",
  "tlb-manifest",

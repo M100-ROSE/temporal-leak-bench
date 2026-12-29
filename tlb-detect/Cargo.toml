@@ -7,3 +7,4 @@ edition = "2021"
 tlb-core = { path = "../tlb-core" }
 tlb-manifest = { path = "../tlb-manifest" }
 tlb-lineage = { path = "../tlb-lineage" }
+serde_json = "1"
