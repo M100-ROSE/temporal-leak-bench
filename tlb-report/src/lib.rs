@@ -26,8 +26,35 @@ impl Report {
     pub fn to_markdown(&self) -> String {
         let mut s = String::new();
         s.push_str("# Temporal Leak Bench Report\n\n");
+
+        let violations = self
+            .findings
+            .iter()
+            .filter(|f| f.verdict == tlb_core::Verdict::Violation)
+            .count();
+        let proofs = self
+            .findings
+            .iter()
+            .filter(|f| f.verdict == tlb_core::Verdict::StructuralProof)
+            .count();
+        let indeterminate = self
+            .findings
+            .iter()
+            .filter(|f| f.verdict == tlb_core::Verdict::Indeterminate)
+            .count();
+        s.push_str(&format!(
+            "Findings: {} (violations={}, proofs={}, indeterminate={})\n\n",
+            self.findings.len(),
+            violations,
+            proofs,
+            indeterminate
+        ));
+
         for f in &self.findings {
-            s.push_str(&format!("- {}: {}\n", f.class, f.verdict));
+            match &f.decision_id {
+                Some(id) => s.push_str(&format!("- {} ({}): {}\n", f.class, id, f.verdict)),
+                None => s.push_str(&format!("- {}: {}\n", f.class, f.verdict)),
+            }
         }
         s
     }
@@ -38,13 +65,20 @@ pub fn generate_report(manifest: PipelineManifest, findings: Vec<Finding>) -> Re
 }
 
 pub fn load_manifest(path: &str) -> Result<PipelineManifest, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    serde_json::from_str(&content).map_err(|e| e.to_string())
+    let content = std::fs::read_to_string(path)
+        .map_err(|e| format!("failed to read manifest '{}': {}", path, e))?;
+    serde_json::from_str(&content)
+        .map_err(|e| format!("failed to parse manifest '{}': {}", path, e))
 }
 
 pub fn save_report(report: &Report, path: &str) -> Result<(), String> {
     let json = report.to_json().map_err(|e| e.to_string())?;
     std::fs::write(path, json).map_err(|e| e.to_string())
+}
+
+pub fn save_markdown(report: &Report, path: &str) -> Result<(), String> {
+    std::fs::write(path, report.to_markdown())
+        .map_err(|e| format!("failed to write markdown report '{}': {}", path, e))
 }
 
 #[cfg(test)]
@@ -136,17 +170,54 @@ mod tests {
             ],
         );
         let md = report.to_markdown();
-        assert!(md.starts_with("# Temporal Leak Bench Report"));
-        assert!(md.contains("- L1: FAIL\n"));
+        assert!(md.starts_with("# Temporal Leak Bench Report\n\n"));
+        assert!(md.contains("Findings: 3 (violations=1, proofs=1, indeterminate=1)"));
+        assert!(md.contains("- L1 (dec1): FAIL\n"));
         assert!(md.contains("- L5: PROOF\n"));
-        assert!(md.contains("- L3: IND\n"));
+        assert!(md.contains("- L3 (dec1): IND\n"));
     }
 
     #[test]
-    fn markdown_without_findings_is_only_header() {
+    fn markdown_without_findings_is_only_header_and_summary() {
         let report = Report::new(manifest(), vec![]);
         let md = report.to_markdown();
-        assert_eq!(md, "# Temporal Leak Bench Report\n\n");
+        assert_eq!(
+            md,
+            "# Temporal Leak Bench Report\n\nFindings: 0 (violations=0, proofs=0, indeterminate=0)\n\n"
+        );
+    }
+
+    #[test]
+    fn save_markdown_writes_report_and_errors_with_path() {
+        let report = Report::new(
+            manifest(),
+            vec![Finding {
+                class: "L1".into(),
+                verdict: Verdict::Violation,
+                decision_id: Some("dec1".into()),
+            }],
+        );
+        let path = std::env::temp_dir().join(format!(
+            "tlb-report-{}-{}.md",
+            std::process::id(),
+            "save_markdown"
+        ));
+        save_markdown(&report, path.to_str().unwrap()).unwrap();
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(saved, report.to_markdown());
+        assert!(saved.contains("- L1 (dec1): FAIL"));
+        let _ = std::fs::remove_file(&path);
+
+        let bad_path = std::env::temp_dir()
+            .join(format!("tlb-report-missing-md-{}", std::process::id()))
+            .join("nested")
+            .join("report.md");
+        let err = save_markdown(&report, bad_path.to_str().unwrap()).unwrap_err();
+        assert!(
+            err.contains(bad_path.to_str().unwrap()),
+            "error should include path, got: {}",
+            err
+        );
     }
 
     #[test]
@@ -171,13 +242,22 @@ mod tests {
 
     #[test]
     fn load_manifest_reports_errors() {
-        let missing = load_manifest("/this/path/does/not/exist.json");
-        assert!(missing.is_err());
+        let missing_path = "/this/path/does/not/exist.json";
+        let missing = load_manifest(missing_path).unwrap_err();
+        assert!(
+            missing.contains(missing_path) && missing.contains("failed to read manifest"),
+            "unexpected error: {}",
+            missing
+        );
 
         let bad_path = temp_path("bad");
         std::fs::write(&bad_path, "{ not valid json").unwrap();
-        let bad = load_manifest(bad_path.to_str().unwrap());
-        assert!(bad.is_err());
+        let bad = load_manifest(bad_path.to_str().unwrap()).unwrap_err();
+        assert!(
+            bad.contains(bad_path.to_str().unwrap()) && bad.contains("failed to parse manifest"),
+            "unexpected error: {}",
+            bad
+        );
         let _ = std::fs::remove_file(&bad_path);
     }
 

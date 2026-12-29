@@ -17,7 +17,14 @@ impl Assurance {
     }
 
     pub fn compute_coverage(manifest: &PipelineManifest) -> f64 {
-        let findings = StructuralDetector::run_checks(manifest, None);
+        Self::compute_coverage_with_store(manifest, None)
+    }
+
+    pub fn compute_coverage_with_store(
+        manifest: &PipelineManifest,
+        dataset_store: Option<&tlb_dataset::DatasetStore>,
+    ) -> f64 {
+        let findings = StructuralDetector::run_checks(manifest, dataset_store);
 
         if manifest.decisions.is_empty() {
             return 0.0;
@@ -38,11 +45,18 @@ impl Assurance {
     }
 
     pub fn certify(manifest: &PipelineManifest) -> Result<String, String> {
+        Self::certify_with_store(manifest, None)
+    }
+
+    pub fn certify_with_store(
+        manifest: &PipelineManifest,
+        dataset_store: Option<&tlb_dataset::DatasetStore>,
+    ) -> Result<String, String> {
         if manifest.decisions.is_empty() {
             return Err("FAIL (no decisions)".to_string());
         }
 
-        let findings = StructuralDetector::run_checks(manifest, None);
+        let findings = StructuralDetector::run_checks(manifest, dataset_store);
 
         if findings
             .iter()
@@ -219,5 +233,75 @@ mod tests {
         let b = Assurance::default();
         assert_eq!(b.coverage_percent, 0.0);
         assert!(!b.verified);
+    }
+
+    fn vintage_manifest() -> tlb_manifest::PipelineManifest {
+        let mut manifest = base_manifest();
+        manifest.sources = vec![source("series", Some(0), Some(50))];
+        manifest.decisions = vec![decision("dec1", 100, &["series"])];
+        manifest.vintages = Some(vec![VintageSource {
+            id: "series".into(),
+            path: "vintages".into(),
+            release_field: String::new(),
+            valid_from_field: String::new(),
+            valid_to_field: String::new(),
+            value_field: String::new(),
+        }]);
+        manifest
+    }
+
+    fn chain_store(release_time: i128) -> tlb_dataset::DatasetStore {
+        use tlb_core::{Ext, Interval, Vintage, VintageChain};
+        let mut store = tlb_dataset::DatasetStore::new();
+        let mut chain = VintageChain::new();
+        chain.add(Vintage {
+            release_time,
+            valid_interval: Interval::closed(
+                Ext::Finite(tlb_core::Stamp::new(0)),
+                Ext::Finite(tlb_core::Stamp::new(200)),
+            ),
+            value: "v1".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        store
+    }
+
+    #[test]
+    fn certify_with_store_clean_chain_passes() {
+        let manifest = vintage_manifest();
+        let store = chain_store(50);
+        assert_eq!(
+            Assurance::certify_with_store(&manifest, Some(&store)),
+            Ok("PASS".to_string())
+        );
+        // Without the store the chain is absent -> indeterminate.
+        let without = Assurance::certify(&manifest);
+        assert!(without.is_err());
+        assert!(without.unwrap_err().contains("indeterminate"));
+    }
+
+    #[test]
+    fn certify_with_store_late_revision_fails_with_violations() {
+        let manifest = vintage_manifest();
+        let store = chain_store(150);
+        let result = Assurance::certify_with_store(&manifest, Some(&store));
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("violations"));
+    }
+
+    #[test]
+    fn compute_coverage_with_store_works() {
+        let manifest = vintage_manifest();
+        let store = chain_store(150);
+        // Late revision produces an L5 finding tied to dec1 -> full coverage.
+        assert_eq!(
+            Assurance::compute_coverage_with_store(&manifest, Some(&store)),
+            100.0
+        );
+        let clean_store = chain_store(50);
+        assert_eq!(
+            Assurance::compute_coverage_with_store(&manifest, Some(&clean_store)),
+            0.0
+        );
     }
 }

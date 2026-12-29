@@ -303,3 +303,58 @@ fn manifest_protocol_log_path_is_used_without_cli_flag() {
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&out);
 }
+
+#[test]
+fn l3_positive_prints_finding_line_to_stdout() {
+    let manifest = fixture("l3_positive.json");
+    let out = temp_dir("finding_stdout");
+    let out_str = out.to_string_lossy().into_owned();
+    let (code, stdout, stderr) = run_cli(&manifest, &["--out", &out_str]);
+    assert_eq!(code, 2, "stdout: {} stderr: {}", stdout, stderr);
+    assert!(
+        stdout.contains("Finding L3: FAIL (dec1)"),
+        "stdout: {}",
+        stdout
+    );
+    assert!(!stdout.contains("Finding L3: PASS"), "stdout: {}", stdout);
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn clean_run_prints_no_finding_lines() {
+    let manifest = fixture("clean_ok.json");
+    let out = temp_dir("clean_stdout");
+    let out_str = out.to_string_lossy().into_owned();
+    let (code, stdout, stderr) = run_cli(&manifest, &["--out", &out_str]);
+    assert_eq!(code, 0, "stdout: {} stderr: {}", stdout, stderr);
+    assert!(!stdout.contains("Finding "), "stdout: {}", stdout);
+    assert!(stdout.contains("PASS"), "stdout: {}", stdout);
+    let _ = fs::remove_dir_all(&out);
+}
+
+#[test]
+fn l3_positive_saves_markdown_report() {
+    let manifest = fixture("l3_positive.json");
+    let out = temp_dir("report_md");
+    let out_str = out.to_string_lossy().into_owned();
+    let (code, stdout, stderr) = run_cli(&manifest, &["--out", &out_str]);
+    assert_eq!(code, 2, "stdout: {} stderr: {}", stdout, stderr);
+    let md_path = out.join("report.md");
+    assert!(md_path.is_file(), "report.md should exist at {:?}", md_path);
+    let md = fs::read_to_string(&md_path).unwrap();
+    for expected in [
+        "# Temporal Leak Bench Report",
+        "Findings: ",
+        "- L3",
+        "(dec1)",
+        "FAIL",
+    ] {
+        assert!(
+            md.contains(expected),
+            "report.md should contain '{}', got:\n{}",
+            expected,
+            md
+        );
+    }
+    let _ = fs::remove_dir_all(&out);
+}

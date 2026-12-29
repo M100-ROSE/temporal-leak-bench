@@ -14,7 +14,7 @@ pub enum ProtocolEventKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ProtocolEvent {
     pub id: String,
     pub kind: ProtocolEventKind,
@@ -39,8 +39,10 @@ impl ProtocolLog {
     }
 
     /// Parse a JSON Lines (jsonl) protocol log. One event per non-empty line.
+    /// Duplicate event ids are rejected with the offending id and 1-based line.
     pub fn from_jsonl(input: &str) -> Result<Self, String> {
         let mut log = ProtocolLog::new();
+        let mut seen_ids: std::collections::HashSet<String> = std::collections::HashSet::new();
         for (idx, line) in input.lines().enumerate() {
             let trimmed = line.trim();
             if trimmed.is_empty() {
@@ -48,6 +50,13 @@ impl ProtocolLog {
             }
             let event: ProtocolEvent = serde_json::from_str(trimmed)
                 .map_err(|e| format!("protocol log line {}: {}", idx + 1, e))?;
+            if !seen_ids.insert(event.id.clone()) {
+                return Err(format!(
+                    "duplicate protocol event id '{}' at line {}",
+                    event.id,
+                    idx + 1
+                ));
+            }
             log.events.push(event);
         }
         Ok(log)
@@ -89,6 +98,7 @@ impl ProtocolLog {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ProtocolPolicy {
     #[serde(default = "default_true")]
     pub forbid_fit_after_decision: bool,
@@ -518,5 +528,35 @@ mod tests {
                 .unwrap();
         assert_eq!(ev.kind, ProtocolEventKind::DataRelease);
         assert!(ev.note.is_none());
+    }
+
+    #[test]
+    fn jsonl_rejects_duplicate_event_ids() {
+        let input = concat!(
+            r#"{"id":"e1","kind":"model_fit","at":10,"subject":"m1"}"#,
+            "\n",
+            r#"{"id":"e1","kind":"model_deploy","at":20,"subject":"m1"}"#,
+            "\n",
+        );
+        let err = ProtocolLog::from_jsonl(input).unwrap_err();
+        assert!(err.contains("e1"), "unexpected error: {}", err);
+        assert!(err.contains("line 2"), "unexpected error: {}", err);
+
+        let valid = concat!(
+            r#"{"id":"e1","kind":"model_fit","at":10,"subject":"m1"}"#,
+            "\n",
+            r#"{"id":"e2","kind":"model_deploy","at":20,"subject":"m1"}"#,
+            "\n",
+        );
+        assert_eq!(ProtocolLog::from_jsonl(valid).unwrap().events.len(), 2);
+    }
+
+    #[test]
+    fn event_and_policy_reject_unknown_fields() {
+        let event_json = r#"{"id":"e1","kind":"data_release","at":10,"subject":"s1","extra":true}"#;
+        assert!(serde_json::from_str::<ProtocolEvent>(event_json).is_err());
+
+        let policy_json = r#"{"forbid_fit_after_decision":false,"extra":true}"#;
+        assert!(serde_json::from_str::<ProtocolPolicy>(policy_json).is_err());
     }
 }

@@ -37,7 +37,20 @@ impl RefPipes {
     }
 
     /// Load a single fixture by file name (e.g. `"clean_ok.json"`).
+    ///
+    /// Rejects empty names, names containing `/`, `\`, `..` or `:`, and names
+    /// that do not end with `.json`, before joining with the fixtures
+    /// directory.
     pub fn load_by_name(name: &str) -> Result<PipelineManifest, String> {
+        if name.is_empty()
+            || name.contains('/')
+            || name.contains('\\')
+            || name.contains("..")
+            || name.contains(':')
+            || !name.ends_with(".json")
+        {
+            return Err(format!("invalid fixture name: '{}'", name));
+        }
         let path = Self::fixtures_dir().join(name);
         let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         serde_json::from_str(&content).map_err(|e| e.to_string())
@@ -146,5 +159,24 @@ mod tests {
         let _ = RefPipes::new();
         fn assert_default<T: Default>() {}
         assert_default::<RefPipes>();
+    }
+
+    #[test]
+    fn load_by_name_rejects_unsafe_names() {
+        for name in [
+            "../clean_ok.json",
+            "sub/clean_ok.json",
+            "sub\\clean_ok.json",
+            "clean_ok.txt",
+            "C:clean_ok.json",
+            "",
+        ] {
+            assert!(
+                RefPipes::load_by_name(name).is_err(),
+                "name {:?} must be rejected",
+                name
+            );
+        }
+        assert!(RefPipes::load_by_name("clean_ok.json").is_ok());
     }
 }

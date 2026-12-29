@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use tlb_core::Stamp;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct Availability {
     pub earliest: Option<Stamp>,
     pub latest: Option<Stamp>,
@@ -15,7 +15,7 @@ pub enum SourceRole {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct SourceDecl {
     pub id: String,
     #[serde(default)]
@@ -59,7 +59,7 @@ pub enum OperatorKind {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct OperatorDecl {
     pub id: String,
     pub kind: OperatorKind,
@@ -75,7 +75,7 @@ pub struct OperatorDecl {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ModelDecl {
     pub id: String,
     pub inputs: Vec<String>,
@@ -85,7 +85,7 @@ pub struct ModelDecl {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct DecisionDecl {
     pub id: String,
     pub time: Stamp,
@@ -97,7 +97,7 @@ pub struct DecisionDecl {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct VintageSource {
     pub id: String,
     pub path: String,
@@ -112,7 +112,7 @@ pub struct VintageSource {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub struct ProtocolLogConfig {
     pub path: String,
     #[serde(default = "default_protocol_format")]
@@ -321,6 +321,85 @@ mod tests {
         assert_eq!(vintages[0].valid_from_field, "");
         assert_eq!(vintages[0].valid_to_field, "");
         assert_eq!(vintages[0].value_field, "");
+    }
+
+    #[test]
+    fn unknown_fields_in_nested_structs_are_rejected() {
+        let base = |extra_field: &str, extra_value: &str, section: &str| {
+            let sources = if section == "source" {
+                format!(
+                    r#"[{{"id":"s1","availability":{{"earliest":0,"latest":50}},"{extra_field}":{extra_value}}}]"#
+                )
+            } else {
+                r#"[{"id":"s1","availability":{"earliest":0,"latest":50}}]"#.to_string()
+            };
+            let operators = if section == "operator" {
+                format!(
+                    r#"[{{"id":"op1","kind":"derive","inputs":["s1"],"{extra_field}":{extra_value}}}]"#
+                )
+            } else {
+                "[]".to_string()
+            };
+            let models = if section == "model" {
+                format!(
+                    r#"[{{"id":"m1","inputs":["s1"],"fit_completion":60,"{extra_field}":{extra_value}}}]"#
+                )
+            } else {
+                "[]".to_string()
+            };
+            let decisions = if section == "decision" {
+                format!(
+                    r#"[{{"id":"dec1","time":100,"features":["s1"],"{extra_field}":{extra_value}}}]"#
+                )
+            } else {
+                r#"[{"id":"dec1","time":100,"features":["s1"]}]"#.to_string()
+            };
+            let vintages = if section == "vintage" {
+                format!(r#"[{{"id":"s1","path":"v","{extra_field}":{extra_value}}}]"#)
+            } else {
+                "null".to_string()
+            };
+            let protocol_log = if section == "protocol_log" {
+                format!(r#"{{"path":"log.jsonl","{extra_field}":{extra_value}}}"#)
+            } else {
+                "null".to_string()
+            };
+            let availability_extra = if section == "availability" {
+                format!(r#","{extra_field}":{extra_value}"#)
+            } else {
+                String::new()
+            };
+            format!(
+                r#"{{
+                    "schema_version": 1,
+                    "task": {{ "preset": "historical_replay", "comparison": "strict" }},
+                    "sources": {sources},
+                    "operators": {operators},
+                    "models": {models},
+                    "decisions": {decisions},
+                    "vintages": {vintages},
+                    "protocol_log": {protocol_log},
+                    "label_availability": {{"earliest":0,"latest":50{availability_extra}}}
+                }}"#
+            )
+        };
+
+        for section in [
+            "source",
+            "operator",
+            "model",
+            "decision",
+            "vintage",
+            "protocol_log",
+            "availability",
+        ] {
+            let json = base("bogus", "true", section);
+            assert!(
+                serde_json::from_str::<PipelineManifest>(&json).is_err(),
+                "unknown field in {} should be rejected",
+                section
+            );
+        }
     }
 
     #[test]

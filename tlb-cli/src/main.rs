@@ -3,9 +3,6 @@ use std::path::Path;
 use std::process;
 use tlb_core::Verdict;
 
-const USAGE: &str =
-    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]";
-
 fn main() {
     let args: Vec<String> = env::args().collect();
     let args_len = args.len();
@@ -13,11 +10,11 @@ fn main() {
     if args_len >= 2 {
         match args[1].as_str() {
             "--help" | "-h" => {
-                println!("{}", USAGE);
+                println!("{}", tlb_cli::usage_line());
                 process::exit(0);
             }
             "--version" => {
-                println!("tlb-cli {}", env!("CARGO_PKG_VERSION"));
+                println!("{}", tlb_cli::version_line());
                 process::exit(0);
             }
             _ => {}
@@ -25,7 +22,7 @@ fn main() {
     }
 
     if args_len < 3 || args[1] != "audit" {
-        eprintln!("{}", USAGE);
+        eprintln!("{}", tlb_cli::usage_line());
         process::exit(1);
     }
 
@@ -137,6 +134,23 @@ fn main() {
             e
         );
         process::exit(1);
+    }
+
+    let markdown_path = Path::new(&out_dir).join("report.md");
+    let markdown_path_str = markdown_path.to_string_lossy();
+    if let Err(e) = tlb_report::save_markdown(&report, &markdown_path_str) {
+        eprintln!("Failed to save report: {}", e);
+        process::exit(1);
+    }
+
+    for finding in &report.findings {
+        match &finding.decision_id {
+            Some(decision_id) => println!(
+                "Finding {}: {} ({})",
+                finding.class, finding.verdict, decision_id
+            ),
+            None => println!("Finding {}: {}", finding.class, finding.verdict),
+        }
     }
 
     if has_breach {

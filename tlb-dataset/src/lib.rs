@@ -1,16 +1,16 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 
 use tlb_core::{Vintage, VintageChain};
 
 pub struct DatasetStore {
-    chains: HashMap<String, VintageChain>,
+    chains: BTreeMap<String, VintageChain>,
 }
 
 impl DatasetStore {
     pub fn new() -> Self {
         DatasetStore {
-            chains: HashMap::new(),
+            chains: BTreeMap::new(),
         }
     }
 
@@ -43,13 +43,14 @@ impl DatasetStore {
         let mut store = DatasetStore::new();
         let entries = match fs::read_dir(dir) {
             Ok(e) => e,
-            Err(_) => return Ok(store),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(store),
+            Err(e) => {
+                return Err(format!("failed to read directory '{}': {}", dir, e));
+            }
         };
         for entry in entries {
-            let entry = match entry {
-                Ok(e) => e,
-                Err(_) => continue,
-            };
+            let entry =
+                entry.map_err(|e| format!("failed to read directory entry in '{}': {}", dir, e))?;
             match entry.file_type() {
                 Ok(ft) if ft.is_file() => {}
                 _ => continue,
@@ -76,7 +77,22 @@ impl DatasetStore {
         Ok(store)
     }
 
+    fn validate_source_id(source_id: &str) -> Result<(), String> {
+        if source_id.is_empty()
+            || source_id.contains('/')
+            || source_id.contains('\\')
+            || source_id.contains("..")
+            || source_id.contains(':')
+        {
+            return Err(format!("unsafe source id: '{}'", source_id));
+        }
+        Ok(())
+    }
+
     pub fn save_to_dir(&self, dir: &str) -> Result<(), String> {
+        for source_id in self.chains.keys() {
+            Self::validate_source_id(source_id)?;
+        }
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         for (source_id, chain) in &self.chains {
             let path = format!("{}/chain_{}.json", dir, source_id);
@@ -264,5 +280,82 @@ mod tests {
         assert!(store.get_chain("anything").is_none());
         assert!(!store.is_complete("anything", 0));
         assert!(store.version_at("anything", 0).is_none());
+    }
+
+    #[test]
+    fn load_from_dir_errors_when_path_is_a_file() {
+        let base = std::env::temp_dir().join(format!(
+            "tlb-dataset-file-dir-{}-{}",
+            std::process::id(),
+            "load_from_dir_errors_when_path_is_a_file"
+        ));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let file_path = base.join("not_a_dir.txt");
+        fs::write(&file_path, "hello").unwrap();
+
+        let err = DatasetStore::load_from_dir(file_path.to_str().unwrap())
+            .err()
+            .expect("a file path must return Err");
+        assert!(
+            err.contains("not_a_dir.txt"),
+            "error should include path, got: {}",
+            err
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn save_to_dir_rejects_unsafe_source_ids() {
+        let base = std::env::temp_dir().join(format!(
+            "tlb-dataset-unsafe-{}-{}",
+            std::process::id(),
+            "save_to_dir_rejects_unsafe_source_ids"
+        ));
+        for bad_id in ["../evil", "a/b", "a\\b", "c:d", ""] {
+            let _ = fs::remove_dir_all(&base);
+            let dir = base.join("out");
+            let mut store = DatasetStore::new();
+            store.add_chain(bad_id.to_string(), test_chain());
+            let err = store
+                .save_to_dir(dir.to_str().unwrap())
+                .expect_err("unsafe id must be rejected");
+            assert!(
+                err.contains(&format!("'{}'", bad_id)),
+                "error should include offending id {:?}, got: {}",
+                bad_id,
+                err
+            );
+            assert!(
+                !dir.exists(),
+                "no directory/files should be created for unsafe id {:?}",
+                bad_id
+            );
+        }
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn save_and_load_dir_roundtrip_two_chains() {
+        let base = std::env::temp_dir().join(format!(
+            "tlb-dataset-two-{}-{}",
+            std::process::id(),
+            "save_and_load_dir_roundtrip_two_chains"
+        ));
+        let _ = fs::remove_dir_all(&base);
+        let dir = base.join("store");
+        let mut store = DatasetStore::new();
+        store.add_chain("src_a".to_string(), test_chain());
+        store.add_chain("src_b".to_string(), test_chain());
+
+        store.save_to_dir(dir.to_str().unwrap()).unwrap();
+        let loaded = DatasetStore::load_from_dir(dir.to_str().unwrap()).unwrap();
+        assert_eq!(loaded.version_at("src_a", 5).unwrap().value, "v1");
+        assert_eq!(loaded.version_at("src_b", 10).unwrap().value, "v2");
+        assert!(loaded.get_chain("nope").is_none());
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

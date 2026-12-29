@@ -134,10 +134,10 @@ impl VintageChain {
     /// Consulta a versão vigente no instante `t`.
     ///
     /// Semântica: entre as revisões já liberadas (`release_time <= t`) cujo
-    /// `valid_interval` (fechado) contém `t`, retorna a de MAIOR
-    /// `release_time` — ou seja, a revisão mais recente publicada até `t`,
-    /// independentemente da ordem de inserção na cadeia. Em empate de
-    /// `release_time`, mantém a primeira encontrada (comportamento estável).
+    /// `valid_interval` (fechado) contém `t`, retorna o máximo por
+    /// `(release_time, value)` — ou seja, a revisão mais recente publicada até
+    /// `t`, com desempate determinístico pelo maior `value` lexicográfico em
+    /// caso de mesmo `release_time`, independentemente da ordem de inserção.
     pub fn version_at(&self, t: i128) -> Option<&Vintage> {
         let mut best: Option<&Vintage> = None;
         for v in &self.chain {
@@ -151,7 +151,17 @@ impl VintageChain {
                 }
                 _ => false,
             };
-            if contains && best.is_none_or(|cur| v.release_time > cur.release_time) {
+            if !contains {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some(cur) => {
+                    v.release_time > cur.release_time
+                        || (v.release_time == cur.release_time && v.value > cur.value)
+                }
+            };
+            if better {
                 best = Some(v);
             }
         }
@@ -323,6 +333,26 @@ mod tests {
         assert_eq!(revisions[1].release_time, 5);
         assert_eq!(revisions[1].value, "v5");
         assert_eq!(VintageChain::new().revisions().len(), 0);
+    }
+
+    #[test]
+    fn vintage_chain_version_at_tiebreak_is_order_independent() {
+        let make = |first: &str, second: &str| {
+            let mut chain = VintageChain::new();
+            for value in [first, second] {
+                chain.add(Vintage {
+                    release_time: 10,
+                    valid_interval: Interval::closed(Ext::NegInf, Ext::PosInf),
+                    value: value.to_string(),
+                });
+            }
+            chain
+        };
+
+        let ab = make("a", "b");
+        let ba = make("b", "a");
+        assert_eq!(ab.version_at(10).unwrap().value, "b");
+        assert_eq!(ba.version_at(10).unwrap().value, "b");
     }
 
     #[test]

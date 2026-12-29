@@ -49,9 +49,7 @@ fn verify_model_input(
     intervals: &HashMap<String, Interval>,
     input: &str,
     fit_completion: i128,
-    policy: CmpPolicy,
 ) -> bool {
-    let _ = policy; // policy is intentionally unused for input availability
     match intervals.get(input) {
         Some(Interval::Closed { lo, .. }) => match *lo {
             Ext::Finite(t) => t.0 <= fit_completion,
@@ -151,6 +149,10 @@ impl StructuralDetector {
     /// L2: model inputs must have existed by fit time, fit_completion must not
     /// be after the decision instant, and deployed must exist and not be after
     /// the decision instant.
+    ///
+    /// Emits at most one finding per decision: `Violation` if any check fails,
+    /// or `Indeterminate` if the decision references a model id that is not
+    /// declared in the manifest.
     pub fn detect_l2(manifest: &PipelineManifest) -> Vec<Finding> {
         let intervals = Lineage::compute_intervals(manifest);
         let mut findings = Vec::new();
@@ -159,14 +161,27 @@ impl StructuralDetector {
             let decision_time = decision.time.0;
 
             if let Some(model_id) = &decision.model {
-                if let Some(model) = manifest.models.iter().find(|m| m.id == *model_id) {
-                    let fit = model.fit_completion.0;
-                    let deployed = model.deployed.map(|d| d.0);
-                    let policy = manifest.task.comparison;
+                match manifest.models.iter().find(|m| m.id == *model_id) {
+                    Some(model) => {
+                        let fit = model.fit_completion.0;
+                        let deployed = model.deployed.map(|d| d.0);
+                        let policy = manifest.task.comparison;
 
-                    // Check each model input: data must have existed by fit time
-                    for input in &model.inputs {
-                        if !verify_model_input(&intervals, input, fit, policy) {
+                        let mut violated = false;
+
+                        // Check each model input: data must have existed by fit time
+                        for input in &model.inputs {
+                            if !verify_model_input(&intervals, input, fit) {
+                                violated = true;
+                            }
+                        }
+
+                        // fit_completion / deployed checks against decision time
+                        if !verify_decision_time(fit, deployed, decision_time, policy) {
+                            violated = true;
+                        }
+
+                        if violated {
                             findings.push(Finding {
                                 class: "L2".to_string(),
                                 verdict: Verdict::Violation,
@@ -174,12 +189,10 @@ impl StructuralDetector {
                             });
                         }
                     }
-
-                    // fit_completion / deployed checks against decision time
-                    if !verify_decision_time(fit, deployed, decision_time, policy) {
+                    None => {
                         findings.push(Finding {
                             class: "L2".to_string(),
-                            verdict: Verdict::Violation,
+                            verdict: Verdict::Indeterminate,
                             decision_id: Some(decision.id.clone()),
                         });
                     }
@@ -556,6 +569,12 @@ impl StructuralDetector {
         Vec::new()
     }
 
+    /// Executa todas as checagens estruturais e retorna os findings.
+    ///
+    /// Findings idênticos são deduplicados pela chave
+    /// `(class, verdict, decision_id)`, preservando a primeira ocorrência e a
+    /// ordem original de emissão (ex.: dois operadores `Conditional` com >3
+    /// inputs produzem um único finding `L10` sem `decision_id`).
     pub fn run_checks(
         manifest: &PipelineManifest,
         dataset_store: Option<&DatasetStore>,
@@ -572,7 +591,20 @@ impl StructuralDetector {
         if dataset_store.is_some() {
             results.extend(Self::detect_l9(manifest));
         }
-        results
+
+        let mut seen: HashSet<(String, Verdict, Option<String>)> = HashSet::new();
+        let mut deduped = Vec::new();
+        for finding in results {
+            let key = (
+                finding.class.clone(),
+                finding.verdict,
+                finding.decision_id.clone(),
+            );
+            if seen.insert(key) {
+                deduped.push(finding);
+            }
+        }
+        deduped
     }
 }
 
@@ -1336,42 +1368,12 @@ mod tests {
         );
         intervals.insert("unknown".to_string(), Interval::Unknown);
 
-        assert!(verify_model_input(
-            &intervals,
-            "finite",
-            10,
-            CmpPolicy::Strict
-        ));
-        assert!(!verify_model_input(
-            &intervals,
-            "finite",
-            9,
-            CmpPolicy::Strict
-        ));
-        assert!(verify_model_input(
-            &intervals,
-            "neg_inf",
-            0,
-            CmpPolicy::Strict
-        ));
-        assert!(!verify_model_input(
-            &intervals,
-            "pos_inf",
-            100,
-            CmpPolicy::Strict
-        ));
-        assert!(!verify_model_input(
-            &intervals,
-            "unknown",
-            100,
-            CmpPolicy::Strict
-        ));
-        assert!(!verify_model_input(
-            &intervals,
-            "missing",
-            100,
-            CmpPolicy::Strict
-        ));
+        assert!(verify_model_input(&intervals, "finite", 10));
+        assert!(!verify_model_input(&intervals, "finite", 9));
+        assert!(verify_model_input(&intervals, "neg_inf", 0));
+        assert!(!verify_model_input(&intervals, "pos_inf", 100));
+        assert!(!verify_model_input(&intervals, "unknown", 100));
+        assert!(!verify_model_input(&intervals, "missing", 100));
     }
 
     #[test]
@@ -1909,5 +1911,119 @@ mod tests {
         let _ = StructuralDetector::new();
         fn assert_default<T: Default>() {}
         assert_default::<StructuralDetector>();
+    }
+
+    #[test]
+    fn l2_emits_at_most_one_finding_per_decision() {
+        let manifest = build_manifest(
+            vec![
+                ("src1", Some(200), Some(300)),
+                ("src2", Some(400), Some(500)),
+            ],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into(), "src2".into()],
+                fit_completion: Stamp::new(100),
+                deployed: Some(Stamp::new(150)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l2(&manifest);
+        assert_eq!(
+            findings.len(),
+            1,
+            "expected exactly one L2, got {:?}",
+            findings
+        );
+        assert_eq!(findings[0].class, "L2");
+        assert_eq!(findings[0].verdict, Verdict::Violation);
+        assert_eq!(findings[0].decision_id.as_deref(), Some("dec1"));
+    }
+
+    #[test]
+    fn run_checks_deduplicates_identical_findings() {
+        let manifest = build_manifest(
+            vec![
+                ("a", Some(0), Some(50)),
+                ("b", Some(0), Some(50)),
+                ("c", Some(0), Some(50)),
+                ("d", Some(0), Some(50)),
+            ],
+            vec![
+                OperatorDecl {
+                    id: "op1".into(),
+                    kind: OperatorKind::Conditional,
+                    inputs: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+                    max_delay_seconds: 0,
+                    closed_at: None,
+                    lateness: None,
+                    branches: None,
+                },
+                OperatorDecl {
+                    id: "op2".into(),
+                    kind: OperatorKind::Conditional,
+                    inputs: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+                    max_delay_seconds: 0,
+                    closed_at: None,
+                    lateness: None,
+                    branches: None,
+                },
+            ],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        assert_eq!(StructuralDetector::detect_l10(&manifest, None).len(), 2);
+        let all = StructuralDetector::run_checks(&manifest, None);
+        let l10: Vec<_> = all.iter().filter(|f| f.class == "L10").collect();
+        assert_eq!(l10.len(), 1, "expected one deduped L10, got {:?}", l10);
+        assert_eq!(l10[0].verdict, Verdict::Violation);
+
+        let mut keys = HashSet::new();
+        for f in &all {
+            let key = (f.class.clone(), f.verdict, f.decision_id.clone());
+            assert!(keys.insert(key), "duplicate finding in run_checks: {:?}", f);
+        }
+    }
+
+    #[test]
+    fn l2_missing_model_is_indeterminate() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("missing".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l2(&manifest);
+        assert_eq!(findings.len(), 1, "expected one L2, got {:?}", findings);
+        assert_eq!(findings[0].class, "L2");
+        assert_eq!(findings[0].verdict, Verdict::Indeterminate);
+        assert_eq!(findings[0].decision_id.as_deref(), Some("dec1"));
+
+        let all = StructuralDetector::run_checks(&manifest, None);
+        assert!(all
+            .iter()
+            .any(|f| f.class == "L2" && f.verdict == Verdict::Indeterminate));
     }
 }

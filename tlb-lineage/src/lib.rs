@@ -156,10 +156,28 @@ impl Lineage {
     }
 
     /// Validates manifest structure:
+    /// - schema_version must be 1.
     /// - No duplicate ids across sources, operators, models, decisions.
+    /// - No duplicate id within `vintages`.
     /// - All operator inputs and model inputs refer to existing ids.
     /// - No operator cycle.
     pub fn validate(manifest: &tlb_manifest::PipelineManifest) -> Result<(), String> {
+        if manifest.schema_version != 1 {
+            return Err(format!(
+                "unsupported schema_version: {}",
+                manifest.schema_version
+            ));
+        }
+
+        if let Some(vintages) = &manifest.vintages {
+            let mut vintage_ids: HashSet<&str> = HashSet::new();
+            for vintage in vintages {
+                if !vintage_ids.insert(vintage.id.as_str()) {
+                    return Err(format!("duplicate vintage id: {}", vintage.id));
+                }
+            }
+        }
+
         let mut ids: HashSet<&str> = HashSet::new();
 
         for source in &manifest.sources {
@@ -747,5 +765,50 @@ mod tests {
         let _ = Lineage::new();
         fn assert_default<T: Default>() {}
         assert_default::<Lineage>();
+    }
+
+    #[test]
+    fn validate_rejects_unsupported_schema_version() {
+        for version in [0u32, 2] {
+            let mut m = manifest(
+                vec![source("src1", Some(0), Some(50))],
+                vec![],
+                vec![],
+                vec![decision("dec1", 100, &[], None)],
+            );
+            m.schema_version = version;
+            let err = Lineage::validate(&m).unwrap_err();
+            assert!(
+                err.contains("unsupported schema_version"),
+                "version {}: got {}",
+                version,
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn validate_rejects_duplicate_vintage_ids() {
+        let mut m = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![decision("dec1", 100, &[], None)],
+        );
+        let vintage = |id: &str| tlb_manifest::VintageSource {
+            id: id.to_string(),
+            path: "vintages".to_string(),
+            release_field: String::new(),
+            valid_from_field: String::new(),
+            valid_to_field: String::new(),
+            value_field: String::new(),
+        };
+        m.vintages = Some(vec![vintage("dup"), vintage("dup")]);
+        let err = Lineage::validate(&m).unwrap_err();
+        assert!(err.contains("duplicate vintage id"), "got {}", err);
+
+        // Distinct vintage ids pass even if they are not declared as sources.
+        m.vintages = Some(vec![vintage("v1"), vintage("v2")]);
+        assert!(Lineage::validate(&m).is_ok());
     }
 }

@@ -86,6 +86,13 @@ decisão:
 Todo `feature` usado em decisões deve corresponder a um id existente entre
 sources, operators ou models.
 
+## Validação estrita e certificação
+
+- `schema_version` deve ser `1` na validação de linhagem.
+- Campos desconhecidos no manifesto e no log de protocolo são rejeitados.
+- `Assurance::certify_with_store` permite certificar usando cadeias de vintages
+  carregadas.
+
 ## CLI (testado)
 
 ```
@@ -94,12 +101,22 @@ tlb-cli --help | -h
 tlb-cli --version
 ```
 
-- `--out DIR` — diretório de saída do `report.json`.
+- `--out DIR` — diretório de saída do `report.json` e do `report.md` (markdown
+  com cabeçalho, resumo de findings e lista de findings).
 - `--vintages DIR` — diretório com cadeias `chain_<id>.json` (habilita L5).
 - `--protocol-log FILE` — log de protocolo jsonl (sobrepõe
   `manifest.protocol_log.path`; habilita L9).
 - `--help` / `-h` — imprime o usage no stdout e sai com código 0.
 - `--version` — imprime `tlb-cli <versão>` no stdout e sai com código 0.
+
+Além do relatório, a execução imprime no stdout uma linha determinística por
+finding, na ordem do relatório:
+
+- com `decision_id`: `Finding {class}: {verdict} ({decision_id})`
+  (ex.: `Finding L3: FAIL (dec1)`);
+- sem `decision_id`: `Finding {class}: {verdict}` (ex.: `Finding L10: FAIL`).
+
+Quando não há findings, nenhuma linha `Finding` é impressa.
 
 Códigos de saída:
 
@@ -134,9 +151,9 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (167 testes): 47 em `tlb-detect`, 16 em `tlb-lineage`, 10 em
-`tlb-assurance`, 17 em `tlb-protocol`, 7 em `tlb-dataset`, 12 em `tlb-core`,
-10 em `tlb-contract`, 8 em `tlb-manifest`, 8 em `tlb-report`, 7 em
-`tlb-refpipes`, 1 de lib em `tlb-cli`, 13 de CLI em
-`tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs` e 6 em
-`tlb-cli/tests/f2_flags.rs`.
+Suíte atual (199 testes): 50 em `tlb-detect`, 18 em `tlb-lineage`, 13 em
+`tlb-assurance`, 19 em `tlb-protocol`, 10 em `tlb-dataset`, 13 em `tlb-core`,
+10 em `tlb-contract`, 9 em `tlb-manifest`, 9 em `tlb-report`, 8 em
+`tlb-refpipes`, 3 em `tlb-adversarial`, 3 em `tlb-bench`, 4 em `tlb-sandbox`,
+3 de lib em `tlb-cli`, 16 de CLI em `tlb-cli/tests/cli_errors.rs`, 5 em
+`tlb-cli/tests/cli_exit_codes.rs` e 6 em `tlb-cli/tests/f2_flags.rs`.
