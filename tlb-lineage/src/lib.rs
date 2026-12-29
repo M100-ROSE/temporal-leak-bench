@@ -33,10 +33,11 @@ impl Lineage {
             map.insert(source.id.clone(), Interval::closed(lo, hi));
         }
 
-        // Operators: iterate twice to propagate intervals forward regardless of declaration order.
-        // Only Derive kind contributes an interval.
-        for _ in 0..2 {
-            for op in &manifest.operators {
+        // Operators: process in topological order so intervals propagate correctly
+        // regardless of declaration order. Only Derive kind contributes an interval.
+        {
+            let ordered = Lineage::topological_order(&manifest.operators);
+            for op in ordered {
                 // Skip non-Derive operators – they have no defined interval.
                 if op.kind != OperatorKind::Derive {
                     continue;
@@ -72,7 +73,7 @@ impl Lineage {
 
                 if unknown {
                     map.insert(op.id.clone(), Interval::Unknown);
-                } else if cur_lo.cmp(&cur_hi) != Ordering::Less {
+                } else if cur_lo.cmp(&cur_hi) == Ordering::Greater {
                     map.insert(op.id.clone(), Interval::Unknown);
                 } else {
                     map.insert(op.id.clone(), Interval::Closed { lo: cur_lo, hi: cur_hi });
@@ -184,11 +185,117 @@ impl Lineage {
             }
         }
 
+        // Decision model references must exist
+        for decision in &manifest.decisions {
+            if let Some(model_id) = &decision.model {
+                if !ids.contains(model_id.as_str()) {
+                    return Err(format!("unknown model '{}' referenced in decision '{}'", model_id, decision.id));
+                }
+            }
+        }
+
         // Cycle detection among operators
         if Self::has_cycle(&manifest.operators) {
             return Err("operator dependency cycle detected".to_string());
         }
 
         Ok(())
+    }
+
+    /// Returns operators in topological order (dependencies before dependents).
+    /// Assumes no cycle (caller should verify with has_cycle).
+    pub fn topological_order(operators: &[tlb_manifest::OperatorDecl]) -> Vec<&tlb_manifest::OperatorDecl> {
+        use std::collections::VecDeque;
+
+        let op_ids: HashSet<&str> = operators.iter().map(|o| o.id.as_str()).collect();
+        let mut indegree: HashMap<&str, usize> = operators.iter().map(|o| (o.id.as_str(), 0)).collect();
+        let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
+
+        for op in operators {
+            for input in &op.inputs {
+                if op_ids.contains(input.as_str()) {
+                    adjacency.entry(input.as_str()).or_default().push(op.id.as_str());
+                    *indegree.entry(op.id.as_str()).or_insert(0) += 1;
+                }
+            }
+        }
+
+        let mut queue: VecDeque<&str> = indegree
+            .iter()
+            .filter(|(_, d)| **d == 0)
+            .map(|(id, _)| *id)
+            .collect();
+
+        let mut order: Vec<&str> = Vec::new();
+        while let Some(node) = queue.pop_front() {
+            order.push(node);
+            if let Some(consumers) = adjacency.get(node) {
+                for consumer in consumers {
+                    if let Some(d) = indegree.get_mut(*consumer) {
+                        *d -= 1;
+                        if *d == 0 {
+                            queue.push_back(*consumer);
+                        }
+                    }
+                }
+            }
+        }
+
+        // Map back to operator references; preserve manifest order for non-dependent ones
+        let order_set: HashSet<&str> = order.iter().copied().collect();
+        let mut result: Vec<&tlb_manifest::OperatorDecl> = operators
+            .iter()
+            .filter(|o| order_set.contains(o.id.as_str()))
+            .collect();
+        result.sort_by_key(|o| order.iter().position(|&id| id == o.id.as_str()).unwrap_or(usize::MAX));
+
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tlb_manifest::{CmpPolicy, DecisionDecl, ModelDecl, TaskProfile, Preset, OperatorKind, OperatorDecl, Availability, SourceDecl};
+    use tlb_core::Stamp;
+
+    #[test]
+    fn bug5_model_nonexistent_in_decision_must_error() {
+        let manifest = tlb_manifest::PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile { preset: Preset::HistoricalReplay, comparison: CmpPolicy::Strict },
+            sources: vec![SourceDecl { id: "src1".into(), role: None, availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(50)) } }],
+            operators: vec![],
+            models: vec![ModelDecl { id: "m1".into(), inputs: vec!["src1".into()], fit_completion: Stamp::new(40), deployed: Some(Stamp::new(60)) }],
+            decisions: vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: Some(Stamp::new(100)), features: vec!["src1".into()], model: Some("nonexistent_model".into()) }],
+        };
+        let result = Lineage::validate(&manifest);
+        assert!(result.is_err(), "bug5: decisão citando modelo inexistente deve dar erro");
+    }
+
+    #[test]
+    fn bug8_three_operators_reverse_order_must_pass_topological() {
+        let manifest = tlb_manifest::PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile { preset: Preset::HistoricalReplay, comparison: CmpPolicy::Strict },
+            sources: vec![SourceDecl { id: "src1".into(), role: None, availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(50)) } }],
+            operators: vec![
+                OperatorDecl { id: "op2".into(), kind: OperatorKind::Derive, inputs: vec!["op1".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None },
+                OperatorDecl { id: "op1".into(), kind: OperatorKind::Derive, inputs: vec!["op0".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None },
+                OperatorDecl { id: "op0".into(), kind: OperatorKind::Derive, inputs: vec!["src1".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None },
+            ],
+            models: vec![],
+            decisions: vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: Some(Stamp::new(100)), features: vec!["op2".into()], model: None }],
+        };
+        let intervals = Lineage::compute_intervals(&manifest);
+        let i2 = intervals.get("op2");
+        assert!(i2.is_some(), "bug8: cadeia de 3 operadores em ordem inversa deve ter intervalo resolvido");
+        if let Some(interval) = i2 {
+            if let Interval::Closed { lo: _, hi } = interval {
+                if let Ext::Finite(t) = *hi {
+                    assert!(t.0 <= 100, "bug8: latest da cadeia deve ser <=100, obteve {}", t.0);
+                }
+            }
+        }
     }
 }

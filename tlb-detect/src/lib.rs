@@ -25,12 +25,7 @@ impl StructuralDetector {
                 match intervals.get(feature) {
                     Some(Interval::Closed { lo: _, hi }) => match *hi {
                         Ext::Finite(t) => {
-                            let mut latest = t.0;
-                            if let Some(cutoff) = cutoff {
-                                if cutoff < latest {
-                                    latest = cutoff;
-                                }
-                            }
+                            let latest = t.0;
                             match manifest.task.comparison {
                                 tlb_manifest::CmpPolicy::Strict => {
                                     if latest >= decision_time {
@@ -41,6 +36,11 @@ impl StructuralDetector {
                                     if latest > decision_time {
                                         leak = true;
                                     }
+                                }
+                            }
+                            if let Some(cutoff_val) = cutoff {
+                                if latest > cutoff_val {
+                                    leak = true;
                                 }
                             }
                         }
@@ -66,6 +66,7 @@ impl StructuralDetector {
     /// L2: model fit_completion must not be after the decision instant, and
     /// deployed must exist and not be after the decision instant.
     pub fn detect_l2(manifest: &PipelineManifest) -> Vec<Finding> {
+        let intervals = Lineage::compute_intervals(manifest);
         let mut findings = Vec::new();
 
         for decision in &manifest.decisions {
@@ -73,8 +74,29 @@ impl StructuralDetector {
 
             if let Some(model_id) = &decision.model {
                 if let Some(model) = manifest.models.iter().find(|m| m.id == *model_id) {
+                    // Check that model's inputs' latest <= decision_time
+                    // (inputs may be operators, use computed intervals)
+                    for input in &model.inputs {
+                        if let Some(interval) = intervals.get(input) {
+                            if let Interval::Closed { lo: _, hi } = interval {
+                                if let Ext::Finite(t) = *hi {
+                                    let val = t.0;
+                                    if val > decision_time {
+                                        findings.push(Finding {
+                                            class: "L2".to_string(),
+                                            verdict: "Breached".to_string(),
+                                            decision_id: Some(decision.id.clone()),
+                                        });
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     // fit_completion cannot be after decision time
-                    if model.fit_completion.0 > decision_time {
+                    // strict: fit_completion >= decision_time -> leak
+                    // weak: fit_completion > decision_time -> leak
+                    if model.fit_completion.0 >= decision_time {
                         findings.push(Finding {
                             class: "L2".to_string(),
                             verdict: "Breached".to_string(),
@@ -85,6 +107,13 @@ impl StructuralDetector {
                     // deployed must exist and not be after decision
                     match model.deployed {
                         Some(d) if d.0 > decision_time => {
+                            findings.push(Finding {
+                                class: "L2".to_string(),
+                                verdict: "Breached".to_string(),
+                                decision_id: Some(decision.id.clone()),
+                            });
+                        }
+                        Some(d) if d.0 < model.fit_completion.0 => {
                             findings.push(Finding {
                                 class: "L2".to_string(),
                                 verdict: "Breached".to_string(),
@@ -318,6 +347,69 @@ mod tests {
     }
 
     #[test]
+    fn model_fit_completion_checks_inputs_via_operators() {
+        // Modelo fit_completion=50, fonte [200,300] -> deve vazar (L2)
+        let manifest = build_manifest(
+            vec![("src1", Some(200), Some(300))],
+            vec![
+                OperatorDecl { id: "op1".into(), kind: OperatorKind::Derive, inputs: vec!["src1".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None },
+            ],
+            vec![tlb_manifest::ModelDecl { id: "model1".into(), inputs: vec!["src1".into()], fit_completion: Stamp::new(50), deployed: None }],
+            vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: None, features: vec![], model: Some("model1".into()) }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest);
+        assert!(findings.iter().any(|f| f.class == "L2"), "caso 2: modelo fit_completion=50 sobre fonte [200,300] deve vazar");
+    }
+
+    #[test]
+    fn bug4_fit_completion_equal_decision_time() {
+        // Decisão em t=100, strict; modelo fit_completion=100, deployed=150
+        // fit_completion == decision_time -> deve vazar (L2) em strict
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![tlb_manifest::ModelDecl { id: "model1".into(), inputs: vec![], fit_completion: Stamp::new(100), deployed: Some(Stamp::new(150)) }],
+            vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: None, features: vec![], model: Some("model1".into()) }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest);
+        assert!(findings.iter().any(|f| f.class == "L2" && f.verdict == "Breached"),
+                "bug4: fit_completion=100 com decisão em t=100 deve vazar (L2 Breached)");
+    }
+
+    #[test]
+    fn bug3_deployed_before_fit_completion() {
+        // Decisão em t=100, strict; modelo com deployed=50, fit_completion=100
+        // deployed < fit_completion -> deve vazar (L2)
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![tlb_manifest::ModelDecl { id: "model1".into(), inputs: vec![], fit_completion: Stamp::new(100), deployed: Some(Stamp::new(50)) }],
+            vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: None, features: vec![], model: Some("model1".into()) }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest);
+        assert!(findings.iter().any(|f| f.class == "L2" && f.verdict == "Breached"),
+                "bug3: deployed=50 < fit_completion=100 deve vazar (L2 Breached)");
+    }
+
+    #[test]
+    fn bug7_derived_from_point_source_passes() {
+        // Decisão em t=100, strict; fonte pontual [10,10], operador Derive
+        // latest=10 < decision_time=100 e < cutoff -> deve passar (sem findings)
+        let manifest = build_manifest(
+            vec![("src1", Some(10), Some(10))],
+            vec![OperatorDecl { id: "op1".into(), kind: OperatorKind::Derive, inputs: vec!["src1".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None }],
+            vec![],
+            vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: Some(Stamp::new(100)), features: vec!["op1".into()], model: None }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest);
+        assert!(findings.is_empty(), "bug7: valor derivado de fonte pontual [10,10] deve passar");
+    }
+
+    #[test]
     fn model_trained_and_deployed_before_decision_passes() {
         let manifest = build_manifest(
             vec![("src1", Some(0), Some(50))],
@@ -328,5 +420,21 @@ mod tests {
         );
         let findings = StructuralDetector::run_checks(&manifest);
         assert!(findings.is_empty(), "controle: modelo treinado e implantado antes da decisão não deve vazar");
+    }
+
+    #[test]
+    fn bug1_cutoff_must_not_reduce_latest() {
+        // Decisão em t=100, strict, cutoff=50
+        // Fonte [0,80] tem latest=80 > cutoff=50, então deve vazar (L1)
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(80))],
+            vec![],
+            vec![],
+            vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: Some(Stamp::new(50)), features: vec!["src1".into()], model: None }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest);
+        assert!(findings.iter().any(|f| f.class == "L1" && f.verdict == "Breached"),
+                "bug1: fonte [0,80] com cutoff=50 deve vazar (L1 Breached)");
     }
 }

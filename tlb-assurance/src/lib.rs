@@ -41,3 +41,23 @@ impl Assurance {
         Ok("PASS".to_string())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tlb_manifest::{CmpPolicy, TaskProfile, Preset};
+
+    #[test]
+    fn bug6_manifest_without_decisions_must_not_pass() {
+        let manifest = tlb_manifest::PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile { preset: Preset::HistoricalReplay, comparison: CmpPolicy::Strict },
+            sources: vec![],
+            operators: vec![],
+            models: vec![],
+            decisions: vec![],
+        };
+        let result = Assurance::certify(&manifest);
+        assert!(result.is_err(), "bug6: manifesto sem decisões não pode dar PASS");
+    }
+}
