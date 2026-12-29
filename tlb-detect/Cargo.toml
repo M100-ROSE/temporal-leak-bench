@@ -1,0 +1,9 @@
+[package]
+name = "tlb-detect"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tlb-core = { path = "../tlb-core" }
+tlb-manifest = { path = "../tlb-manifest" }
+tlb-lineage = { path = "../tlb-lineage" }

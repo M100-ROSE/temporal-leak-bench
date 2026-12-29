@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [],
+  "operators": [],
+  "models": [
+    {
+      "id": "model1",
+      "inputs": [],
+      "fit_completion": 200
+    }
+  ],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": [],
+      "model": "model1"
+    }
+  ]
+}

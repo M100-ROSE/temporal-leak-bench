@@ -1,0 +1,7 @@
+[package]
+name = "tlb-refpipes"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tlb-manifest = { path = "../tlb-manifest" }

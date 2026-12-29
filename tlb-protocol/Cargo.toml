@@ -1,0 +1,8 @@
+[package]
+name = "tlb-protocol"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+tlb-core = { path = "../tlb-core" }
+tlb-manifest = { path = "../tlb-manifest" }

@@ -1,0 +1,6 @@
+[workspace]
+resolver = "2"
+members = ["tlb-adversarial","tlb-assurance","tlb-bench","tlb-cli","tlb-contract","tlb-core","tlb-dataset","tlb-detect","tlb-lineage","tlb-manifest","tlb-protocol","tlb-refpipes","tlb-report","tlb-sandbox"]
+
+[profile.dev]
+opt-level = 3
