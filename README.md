@@ -26,6 +26,36 @@ Se não for possível provar que a condição vale, o resultado **não é PASS**
 - **L6** — rótulo (declarado por campo na fonte via `role: "label"`, nunca pelo nome)
   usado como feature, direta ou indiretamente via operadores.
 
+## Classes estruturais (F2)
+
+- **L3** — disponibilidade de feature em cenário de normalização contaminada:
+  intervalo fechado com limite superior que viola a política ou o
+  `feature_cutoff` → `Violation`; intervalo ausente/desconhecido →
+  `Indeterminate` (nunca CertifiedSafe).
+- **L5** — vintages/revisões (invariante I5). Séries revisáveis são declaradas em
+  `manifest.vintages`. Para cada decisão que referencia uma série revisável:
+  revisão vigente em `t` liberada depois do deadline (`feature_cutoff` ou
+  `time`) ou que não era a versão vigente → `StructuralProof`; cadeia
+  ausente/incompleta para `t` → `Indeterminate` (nunca CertifiedSafe).
+- **L7** — rótulo consumido como feature: disponibilidade viola a política →
+  `Violation`; intervalo do rótulo desconhecido → `Indeterminate`.
+- **L8** — entrada de modelo com limite superior após o instante da decisão →
+  `Violation`; entrada sem intervalo resolvível → `Indeterminate`.
+- **L9** — auditoria de protocolo experimental: cruza decisões com o
+  `ProtocolLog` (jsonl). Evento de fit/deploy depois da decisão ou deploy antes
+  do fit → `Violation`; eventos ausentes para o modelo → `Indeterminate`.
+- **L10** — operadores com mais de três entradas (possível lookup/cache):
+  `Conditional`/`Fit` → `Violation`; demais tipos → `Indeterminate`.
+
+## Vintages e revisões (F2)
+
+`tlb-dataset` guarda séries bitemporais como cadeias de revisões
+`(release_time, valid_interval, value)`. As cadeias são carregadas de um
+diretório com arquivos `chain_<source_id>.json` via `--vintages DIR`.
+`tlb-protocol` carrega logs de protocolo em JSON Lines com eventos tipados
+(`data_release`, `model_fit`, `model_deploy`, `decision`, `label_release`,
+`other`).
+
 ## Propagação de rótulos (testada)
 
 Um valor derivado herda a marca de rótulo (`role: "label"`) de qualquer entrada
@@ -56,13 +86,19 @@ sources, operators ou models.
 ## CLI (testado)
 
 ```
-tlb-cli audit <manifest.json> [--out DIR]
+tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]
 ```
+
+- `--out DIR` — diretório de saída do `report.json`.
+- `--vintages DIR` — diretório com cadeias `chain_<id>.json` (habilita L5).
+- `--protocol-log FILE` — log de protocolo jsonl (sobrepõe
+  `manifest.protocol_log.path`; habilita L9).
 
 Códigos de saída:
 
 - `0` — PASS
-- `2` — vazamento ou não verificado
+- `2` — vazamento ou não verificado (`Violation`, `StructuralProof` ou
+  `Indeterminate`)
 - `1` — erro (manifesto inválido, arquivo inexistente, modelo inexistente,
   manifesto sem decisões, etc.)
 
@@ -74,6 +110,16 @@ Localizadas em `fixtures/refpipes/`:
 - `l1_future.json` — violação L1 (fonte futura).
 - `l2_future.json` — violação L2 (modelo futuro).
 - `l6_label.json` — violação L6 (rótulo usado como feature).
+- `l3_clean.json`, `l3_positive.json`, `l3_ambiguous.json` — L3.
+- `l5_vintage_clean.json`, `l5_vintage_positive.json`,
+  `l5_vintage_ambiguous.json` + `vintages/chain_clean_series.json`,
+  `vintages/chain_leak_series.json` — L5 (usar `--vintages fixtures/refpipes/vintages`).
+- `l7_clean.json`, `l7_positive.json`, `l7_ambiguous.json` — L7.
+- `l8_clean.json`, `l8_positive.json`, `l8_ambiguous.json` — L8.
+- `l9_clean.json`, `l9_positive.json`, `l9_ambiguous.json` +
+  `protocol_l9_clean.jsonl`, `protocol_l9_positive.jsonl`,
+  `protocol_l9_ambiguous.jsonl` — L9 (usar `--protocol-log`).
+- `l10_clean.json`, `l10_positive.json`, `l10_ambiguous.json` — L10.
 
 ## Execução de testes
 
@@ -81,5 +127,7 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual: 15 testes em `tlb-detect`, 2 em `tlb-lineage`, 1 em `tlb-assurance`,
-mais 5 testes de CLI (`tlb-cli/tests/cli_exit_codes.rs`) e 3 em `tlb-core`.
+Suíte atual: 23 testes em `tlb-detect`, 2 em `tlb-lineage`, 1 em `tlb-assurance`,
+5 em `tlb-protocol`, 3 em `tlb-dataset`, testes em `tlb-core`, `tlb-manifest`
+e `tlb-refpipes`, mais testes de CLI (`tlb-cli/tests/cli_exit_codes.rs` e
+`tlb-cli/tests/f2_flags.rs`).

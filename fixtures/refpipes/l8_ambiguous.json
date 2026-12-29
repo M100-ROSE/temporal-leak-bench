@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [],
+  "operators": [
+    {
+      "id": "op1",
+      "kind": "opaque",
+      "inputs": []
+    }
+  ],
+  "models": [
+    {
+      "id": "model1",
+      "inputs": ["op1"],
+      "fit_completion": 60,
+      "deployed": 70
+    }
+  ],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": [],
+      "model": "model1"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+[
+  {
+    "release_time": 50,
+    "valid_interval": {
+      "Closed": {
+        "lo": { "Finite": 0 },
+        "hi": { "Finite": 200 }
+      }
+    },
+    "value": "v50"
+  }
+]

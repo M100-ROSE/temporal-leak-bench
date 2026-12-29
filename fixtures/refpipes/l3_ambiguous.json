@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [],
+  "operators": [
+    {
+      "id": "op1",
+      "kind": "opaque",
+      "inputs": []
+    }
+  ],
+  "models": [],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": ["op1"]
+    }
+  ]
+}

@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [
+    {
+      "id": "clean_series",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    }
+  ],
+  "operators": [],
+  "models": [],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": ["clean_series"]
+    }
+  ],
+  "vintages": [
+    {
+      "id": "clean_series",
+      "path": "vintages"
+    }
+  ]
+}

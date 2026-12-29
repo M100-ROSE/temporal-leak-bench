@@ -18,6 +18,12 @@ impl InvariantsResult {
     }
 }
 
+impl Default for InvariantsResult {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 pub fn check_invariants(manifest: &PipelineManifest) -> InvariantsResult {
     let mut result = InvariantsResult::new();
 

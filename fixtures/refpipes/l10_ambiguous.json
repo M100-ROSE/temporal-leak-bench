@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [
+    {
+      "id": "a",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    },
+    {
+      "id": "b",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    },
+    {
+      "id": "c",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    },
+    {
+      "id": "d",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    }
+  ],
+  "operators": [
+    {
+      "id": "derive1",
+      "kind": "derive",
+      "inputs": ["a", "b", "c", "d"]
+    }
+  ],
+  "models": [],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": []
+    }
+  ]
+}

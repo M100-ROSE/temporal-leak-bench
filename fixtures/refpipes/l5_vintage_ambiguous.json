@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [
+    {
+      "id": "missing_series",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    }
+  ],
+  "operators": [],
+  "models": [],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": ["missing_series"]
+    }
+  ],
+  "vintages": [
+    {
+      "id": "missing_series",
+      "path": "vintages"
+    }
+  ]
+}

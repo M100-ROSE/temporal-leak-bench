@@ -1,13 +1,15 @@
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
-use tlb_core::{Interval, Ext};
+use tlb_core::{Ext, Interval};
 use tlb_manifest::OperatorKind;
 
 #[derive(Clone, Debug)]
 pub struct Lineage;
 
 impl Lineage {
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self {
+        Self
+    }
 
     /// Computes interval for each id involved.
     ///
@@ -16,18 +18,20 @@ impl Lineage {
     ///   Other kinds (Window, Conditional, Fit, Opaque) are treated as Unknown.
     /// - Models: available from fit_completion onward.
     /// - Decisions: available at their time onward.
-    pub fn compute_intervals(manifest: &tlb_manifest::PipelineManifest) -> HashMap<String, Interval> {
+    pub fn compute_intervals(
+        manifest: &tlb_manifest::PipelineManifest,
+    ) -> HashMap<String, Interval> {
         let mut map: HashMap<String, Interval> = HashMap::new();
 
         // Sources
         for source in &manifest.sources {
             let av = &source.availability;
             let lo = match av.earliest {
-                Some(s) => Ext::Finite(s.clone()),
+                Some(s) => Ext::Finite(s),
                 None => Ext::NegInf,
             };
             let hi = match av.latest {
-                Some(s) => Ext::Finite(s.clone()),
+                Some(s) => Ext::Finite(s),
                 None => Ext::PosInf,
             };
             map.insert(source.id.clone(), Interval::closed(lo, hi));
@@ -58,10 +62,10 @@ impl Lineage {
                             }
                             Interval::Closed { lo, hi } => {
                                 if lo.cmp(&cur_lo) == Ordering::Less {
-                                    cur_lo = lo.clone();
+                                    cur_lo = *lo;
                                 }
                                 if hi.cmp(&cur_hi) == Ordering::Greater {
-                                    cur_hi = hi.clone();
+                                    cur_hi = *hi;
                                 }
                             }
                         }
@@ -71,26 +75,30 @@ impl Lineage {
                     }
                 }
 
-                if unknown {
-                    map.insert(op.id.clone(), Interval::Unknown);
-                } else if cur_lo.cmp(&cur_hi) == Ordering::Greater {
+                if unknown || cur_lo.cmp(&cur_hi) == Ordering::Greater {
                     map.insert(op.id.clone(), Interval::Unknown);
                 } else {
-                    map.insert(op.id.clone(), Interval::Closed { lo: cur_lo, hi: cur_hi });
+                    map.insert(
+                        op.id.clone(),
+                        Interval::Closed {
+                            lo: cur_lo,
+                            hi: cur_hi,
+                        },
+                    );
                 }
             }
         }
 
         // Models: available from fit_completion onward.
         for model in &manifest.models {
-            let lo = Ext::Finite(model.fit_completion.clone());
+            let lo = Ext::Finite(model.fit_completion);
             let hi = Ext::PosInf;
             map.insert(model.id.clone(), Interval::closed(lo, hi));
         }
 
         // Decisions: available at their time onward.
         for decision in &manifest.decisions {
-            let lo = Ext::Finite(decision.time.clone());
+            let lo = Ext::Finite(decision.time);
             let hi = Ext::PosInf;
             map.insert(decision.id.clone(), Interval::closed(lo, hi));
         }
@@ -111,7 +119,10 @@ impl Lineage {
             for input in &op.inputs {
                 if op_ids.contains(input.as_str()) {
                     // Dependency: input must precede op.
-                    adjacency.entry(input.as_str()).or_default().push(op.id.as_str());
+                    adjacency
+                        .entry(input.as_str())
+                        .or_default()
+                        .push(op.id.as_str());
                     *indegree.entry(op.id.as_str()).or_insert(0) += 1;
                 }
             }
@@ -172,7 +183,10 @@ impl Lineage {
         for op in &manifest.operators {
             for input in &op.inputs {
                 if !ids.contains(input.as_str()) {
-                    return Err(format!("unknown reference in operator {} input: {}", op.id, input));
+                    return Err(format!(
+                        "unknown reference in operator {} input: {}",
+                        op.id, input
+                    ));
                 }
             }
         }
@@ -180,7 +194,10 @@ impl Lineage {
         for model in &manifest.models {
             for input in &model.inputs {
                 if !ids.contains(input.as_str()) {
-                    return Err(format!("unknown reference in model {} input: {}", model.id, input));
+                    return Err(format!(
+                        "unknown reference in model {} input: {}",
+                        model.id, input
+                    ));
                 }
             }
         }
@@ -189,7 +206,10 @@ impl Lineage {
         for decision in &manifest.decisions {
             if let Some(model_id) = &decision.model {
                 if !ids.contains(model_id.as_str()) {
-                    return Err(format!("unknown model '{}' referenced in decision '{}'", model_id, decision.id));
+                    return Err(format!(
+                        "unknown model '{}' referenced in decision '{}'",
+                        model_id, decision.id
+                    ));
                 }
             }
         }
@@ -204,17 +224,23 @@ impl Lineage {
 
     /// Returns operators in topological order (dependencies before dependents).
     /// Assumes no cycle (caller should verify with has_cycle).
-    pub fn topological_order(operators: &[tlb_manifest::OperatorDecl]) -> Vec<&tlb_manifest::OperatorDecl> {
+    pub fn topological_order(
+        operators: &[tlb_manifest::OperatorDecl],
+    ) -> Vec<&tlb_manifest::OperatorDecl> {
         use std::collections::VecDeque;
 
         let op_ids: HashSet<&str> = operators.iter().map(|o| o.id.as_str()).collect();
-        let mut indegree: HashMap<&str, usize> = operators.iter().map(|o| (o.id.as_str(), 0)).collect();
+        let mut indegree: HashMap<&str, usize> =
+            operators.iter().map(|o| (o.id.as_str(), 0)).collect();
         let mut adjacency: HashMap<&str, Vec<&str>> = HashMap::new();
 
         for op in operators {
             for input in &op.inputs {
                 if op_ids.contains(input.as_str()) {
-                    adjacency.entry(input.as_str()).or_default().push(op.id.as_str());
+                    adjacency
+                        .entry(input.as_str())
+                        .or_default()
+                        .push(op.id.as_str());
                     *indegree.entry(op.id.as_str()).or_insert(0) += 1;
                 }
             }
@@ -247,55 +273,147 @@ impl Lineage {
             .iter()
             .filter(|o| order_set.contains(o.id.as_str()))
             .collect();
-        result.sort_by_key(|o| order.iter().position(|&id| id == o.id.as_str()).unwrap_or(usize::MAX));
+        result.sort_by_key(|o| {
+            order
+                .iter()
+                .position(|&id| id == o.id.as_str())
+                .unwrap_or(usize::MAX)
+        });
 
         result
+    }
+}
+
+impl Default for Lineage {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tlb_manifest::{CmpPolicy, DecisionDecl, ModelDecl, TaskProfile, Preset, OperatorKind, OperatorDecl, Availability, SourceDecl};
     use tlb_core::Stamp;
+    use tlb_manifest::{
+        Availability, CmpPolicy, DecisionDecl, ModelDecl, OperatorDecl, OperatorKind, Preset,
+        SourceDecl, TaskProfile,
+    };
 
     #[test]
     fn bug5_model_nonexistent_in_decision_must_error() {
         let manifest = tlb_manifest::PipelineManifest {
             schema_version: 1,
-            task: TaskProfile { preset: Preset::HistoricalReplay, comparison: CmpPolicy::Strict },
-            sources: vec![SourceDecl { id: "src1".into(), role: None, availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(50)) } }],
+            task: TaskProfile {
+                preset: Preset::HistoricalReplay,
+                comparison: CmpPolicy::Strict,
+            },
+            sources: vec![SourceDecl {
+                id: "src1".into(),
+                role: None,
+                availability: Availability {
+                    earliest: Some(Stamp::new(0)),
+                    latest: Some(Stamp::new(50)),
+                },
+            }],
             operators: vec![],
-            models: vec![ModelDecl { id: "m1".into(), inputs: vec!["src1".into()], fit_completion: Stamp::new(40), deployed: Some(Stamp::new(60)) }],
-            decisions: vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: Some(Stamp::new(100)), features: vec!["src1".into()], model: Some("nonexistent_model".into()) }],
+            models: vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(40),
+                deployed: Some(Stamp::new(60)),
+            }],
+            decisions: vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["src1".into()],
+                model: Some("nonexistent_model".into()),
+            }],
+            vintages: None,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
         };
         let result = Lineage::validate(&manifest);
-        assert!(result.is_err(), "bug5: decisão citando modelo inexistente deve dar erro");
+        assert!(
+            result.is_err(),
+            "bug5: decisão citando modelo inexistente deve dar erro"
+        );
     }
 
     #[test]
     fn bug8_three_operators_reverse_order_must_pass_topological() {
         let manifest = tlb_manifest::PipelineManifest {
             schema_version: 1,
-            task: TaskProfile { preset: Preset::HistoricalReplay, comparison: CmpPolicy::Strict },
-            sources: vec![SourceDecl { id: "src1".into(), role: None, availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(50)) } }],
+            task: TaskProfile {
+                preset: Preset::HistoricalReplay,
+                comparison: CmpPolicy::Strict,
+            },
+            sources: vec![SourceDecl {
+                id: "src1".into(),
+                role: None,
+                availability: Availability {
+                    earliest: Some(Stamp::new(0)),
+                    latest: Some(Stamp::new(50)),
+                },
+            }],
             operators: vec![
-                OperatorDecl { id: "op2".into(), kind: OperatorKind::Derive, inputs: vec!["op1".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None },
-                OperatorDecl { id: "op1".into(), kind: OperatorKind::Derive, inputs: vec!["op0".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None },
-                OperatorDecl { id: "op0".into(), kind: OperatorKind::Derive, inputs: vec!["src1".into()], max_delay_seconds: 0, closed_at: None, lateness: None, branches: None },
+                OperatorDecl {
+                    id: "op2".into(),
+                    kind: OperatorKind::Derive,
+                    inputs: vec!["op1".into()],
+                    max_delay_seconds: 0,
+                    closed_at: None,
+                    lateness: None,
+                    branches: None,
+                },
+                OperatorDecl {
+                    id: "op1".into(),
+                    kind: OperatorKind::Derive,
+                    inputs: vec!["op0".into()],
+                    max_delay_seconds: 0,
+                    closed_at: None,
+                    lateness: None,
+                    branches: None,
+                },
+                OperatorDecl {
+                    id: "op0".into(),
+                    kind: OperatorKind::Derive,
+                    inputs: vec!["src1".into()],
+                    max_delay_seconds: 0,
+                    closed_at: None,
+                    lateness: None,
+                    branches: None,
+                },
             ],
             models: vec![],
-            decisions: vec![DecisionDecl { id: "dec1".into(), time: Stamp::new(100), feature_cutoff: Some(Stamp::new(100)), features: vec!["op2".into()], model: None }],
+            decisions: vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["op2".into()],
+                model: None,
+            }],
+            vintages: None,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
         };
         let intervals = Lineage::compute_intervals(&manifest);
         let i2 = intervals.get("op2");
-        assert!(i2.is_some(), "bug8: cadeia de 3 operadores em ordem inversa deve ter intervalo resolvido");
-        if let Some(interval) = i2 {
-            if let Interval::Closed { lo: _, hi } = interval {
-                if let Ext::Finite(t) = *hi {
-                    assert!(t.0 <= 100, "bug8: latest da cadeia deve ser <=100, obteve {}", t.0);
-                }
-            }
+        assert!(
+            i2.is_some(),
+            "bug8: cadeia de 3 operadores em ordem inversa deve ter intervalo resolvido"
+        );
+        if let Some(Interval::Closed {
+            hi: Ext::Finite(t), ..
+        }) = i2
+        {
+            assert!(
+                t.0 <= 100,
+                "bug8: latest da cadeia deve ser <=100, obteve {}",
+                t.0
+            );
         }
     }
 }

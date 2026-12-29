@@ -1,1 +1,3 @@
 /target
+tlb-cli/cli_test_manifest_*.json
+tlb-cli/cli_test_out_*/

@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use tlb_core::{Finding, Stamp};
+use tlb_core::Finding;
 use tlb_manifest::PipelineManifest;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -12,7 +12,11 @@ pub struct Report {
 
 impl Report {
     pub fn new(manifest: PipelineManifest, findings: Vec<Finding>) -> Self {
-        Self { schema_version: 1, manifest, findings }
+        Self {
+            schema_version: 1,
+            manifest,
+            findings,
+        }
     }
 
     pub fn to_json(&self) -> Result<String, serde_json::Error> {

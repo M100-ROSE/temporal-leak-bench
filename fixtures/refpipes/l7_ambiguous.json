@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [
+    {
+      "id": "target",
+      "role": "label",
+      "availability": {
+        "earliest": null,
+        "latest": null
+      }
+    }
+  ],
+  "operators": [],
+  "models": [],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": ["target"]
+    }
+  ]
+}

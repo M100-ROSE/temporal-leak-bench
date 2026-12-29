@@ -1,19 +1,30 @@
-use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
+use std::cmp::Ordering;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Stamp(pub i128);
 
 impl Stamp {
-    pub const fn new(nanos: i128) -> Self { Self(nanos) }
-    pub const fn epoch() -> Self { Self(0) }
-    pub const fn day(n: i64) -> Self { Self(n as i128 * 86_400_000_000_000) }
+    pub const fn new(nanos: i128) -> Self {
+        Self(nanos)
+    }
+    pub const fn epoch() -> Self {
+        Self(0)
+    }
+    pub const fn day(n: i64) -> Self {
+        Self(n as i128 * 86_400_000_000_000)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub enum Ext { NegInf, Finite(Stamp), PosInf }
+pub enum Ext {
+    NegInf,
+    Finite(Stamp),
+    PosInf,
+}
 
 impl Ext {
+    #[allow(clippy::should_implement_trait)]
     pub fn cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Ext::NegInf, Ext::NegInf) => Ordering::Equal,
@@ -36,10 +47,21 @@ pub enum Interval {
 }
 
 impl Interval {
-    pub fn unknown() -> Self { Self::Unknown }
-    pub fn never() -> Self { Self::Never }
-    pub fn always() -> Self { Self::Always }
-    pub fn point(t: Stamp) -> Self { Self::Closed { lo: Ext::Finite(t), hi: Ext::Finite(t) } }
+    pub fn unknown() -> Self {
+        Self::Unknown
+    }
+    pub fn never() -> Self {
+        Self::Never
+    }
+    pub fn always() -> Self {
+        Self::Always
+    }
+    pub fn point(t: Stamp) -> Self {
+        Self::Closed {
+            lo: Ext::Finite(t),
+            hi: Ext::Finite(t),
+        }
+    }
     pub fn closed(lo: Ext, hi: Ext) -> Self {
         match lo.cmp(&hi) {
             Ordering::Less | Ordering::Equal => Self::Closed { lo, hi },
@@ -85,7 +107,7 @@ impl std::fmt::Display for Verdict {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Vintage {
-    pub release_time: i128,  // r_k
+    pub release_time: i128, // r_k
     pub valid_interval: Interval,
     pub value: String,
 }
@@ -96,7 +118,9 @@ pub struct VintageChain {
 }
 
 impl VintageChain {
-    pub fn new() -> Self { Self { chain: Vec::new() } }
+    pub fn new() -> Self {
+        Self { chain: Vec::new() }
+    }
 
     pub fn add(&mut self, vintage: Vintage) {
         self.chain.push(vintage);
@@ -113,8 +137,7 @@ impl VintageChain {
                 let contains = match &v.valid_interval {
                     Interval::Closed { lo, hi } => {
                         let tstamp = Ext::Finite(Stamp::new(t));
-                        lo.cmp(&tstamp) != Ordering::Greater
-                            && hi.cmp(&tstamp) != Ordering::Less
+                        lo.cmp(&tstamp) != Ordering::Greater && hi.cmp(&tstamp) != Ordering::Less
                     }
                     _ => false,
                 };
@@ -129,6 +152,12 @@ impl VintageChain {
     /// Verifica se a cadeia está completa para o instante t
     pub fn is_complete(&self, t: i128) -> bool {
         self.version_at(t).is_some()
+    }
+}
+
+impl Default for VintageChain {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -161,7 +190,13 @@ mod tests {
 
     #[test]
     fn ext_order() {
-        assert_eq!(Ext::NegInf.cmp(&Ext::Finite(Stamp::new(0))), std::cmp::Ordering::Less);
-        assert_eq!(Ext::Finite(Stamp::new(1)).cmp(&Ext::PosInf), std::cmp::Ordering::Less);
+        assert_eq!(
+            Ext::NegInf.cmp(&Ext::Finite(Stamp::new(0))),
+            std::cmp::Ordering::Less
+        );
+        assert_eq!(
+            Ext::Finite(Stamp::new(1)).cmp(&Ext::PosInf),
+            std::cmp::Ordering::Less
+        );
     }
 }

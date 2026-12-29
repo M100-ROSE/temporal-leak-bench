@@ -1,0 +1,29 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [],
+  "operators": [],
+  "models": [
+    {
+      "id": "model1",
+      "inputs": [],
+      "fit_completion": 50,
+      "deployed": 60
+    }
+  ],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": [],
+      "model": "model1"
+    }
+  ],
+  "protocol_log": {
+    "path": "protocol_l9_ambiguous.jsonl"
+  }
+}

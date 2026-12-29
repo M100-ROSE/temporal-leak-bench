@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [
+    {
+      "id": "src1",
+      "availability": {
+        "earliest": 0,
+        "latest": 50
+      }
+    }
+  ],
+  "operators": [
+    {
+      "id": "op1",
+      "kind": "derive",
+      "inputs": ["src1"]
+    }
+  ],
+  "models": [],
+  "decisions": [
+    {
+      "id": "dec1",
+      "time": 100,
+      "feature_cutoff": 100,
+      "features": ["op1"]
+    }
+  ]
+}

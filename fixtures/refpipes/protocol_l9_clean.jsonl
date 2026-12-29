@@ -1,0 +1,3 @@
+{"id":"fit1","kind":"model_fit","at":50,"subject":"model1"}
+{"id":"deploy1","kind":"model_deploy","at":60,"subject":"model1"}
+{"id":"dec1","kind":"decision","at":100,"subject":"dec1"}

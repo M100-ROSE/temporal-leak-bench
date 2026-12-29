@@ -1,11 +1,356 @@
-use tlb_core::Stamp;
+use serde::{Deserialize, Serialize};
+use tlb_core::{Finding, Verdict};
+use tlb_manifest::PipelineManifest;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProtocolEventKind {
+    DataRelease,
+    ModelFit,
+    ModelDeploy,
+    Decision,
+    LabelRelease,
+    Other,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ProtocolEvent {
+    pub id: String,
+    pub kind: ProtocolEventKind,
+    pub at: i128,
+    pub subject: String,
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct ProtocolLog {
+    pub events: Vec<ProtocolEvent>,
+}
+
+impl ProtocolLog {
+    pub fn new() -> Self {
+        Self { events: Vec::new() }
+    }
+
+    pub fn add(&mut self, event: ProtocolEvent) {
+        self.events.push(event);
+    }
+
+    /// Parse a JSON Lines (jsonl) protocol log. One event per non-empty line.
+    pub fn from_jsonl(input: &str) -> Result<Self, String> {
+        let mut log = ProtocolLog::new();
+        for (idx, line) in input.lines().enumerate() {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let event: ProtocolEvent = serde_json::from_str(trimmed)
+                .map_err(|e| format!("protocol log line {}: {}", idx + 1, e))?;
+            log.events.push(event);
+        }
+        Ok(log)
+    }
+
+    /// Serialize the log to canonical JSON Lines (events sorted by `at`, then id).
+    pub fn to_jsonl(&self) -> String {
+        let mut sorted: Vec<&ProtocolEvent> = self.events.iter().collect();
+        sorted.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+        let mut out = String::new();
+        for event in sorted {
+            if let Ok(line) = serde_json::to_string(event) {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+        out
+    }
+
+    pub fn load(path: &str) -> Result<Self, String> {
+        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        Self::from_jsonl(&content)
+    }
+
+    pub fn save(&self, path: &str) -> Result<(), String> {
+        std::fs::write(path, self.to_jsonl()).map_err(|e| e.to_string())
+    }
+
+    /// Deterministic view of events for one subject, ordered by `at` then id.
+    pub fn events_for(&self, subject: &str) -> Vec<&ProtocolEvent> {
+        let mut events: Vec<&ProtocolEvent> = self
+            .events
+            .iter()
+            .filter(|e| e.subject == subject)
+            .collect();
+        events.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+        events
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ProtocolPolicy {
+    #[serde(default = "default_true")]
+    pub forbid_fit_after_decision: bool,
+    #[serde(default = "default_true")]
+    pub forbid_deploy_after_decision: bool,
+    #[serde(default = "default_true")]
+    pub require_events_for_model: bool,
+    #[serde(default = "default_true")]
+    pub forbid_deploy_before_fit: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl Default for ProtocolPolicy {
+    fn default() -> Self {
+        Self {
+            forbid_fit_after_decision: true,
+            forbid_deploy_after_decision: true,
+            require_events_for_model: true,
+            forbid_deploy_before_fit: true,
+        }
+    }
+}
 
 pub struct ProtocolAuditor;
 
 impl ProtocolAuditor {
-    pub fn new() -> Self { Self }
+    pub fn new() -> Self {
+        Self
+    }
 
-    pub fn audit_protocol(manifest: &tlb_manifest::PipelineManifest) -> Vec<String> {
-        Vec::new()
+    /// Legacy entry point kept for compatibility: returns human-readable
+    /// summaries of protocol issues found in the manifest alone (no log).
+    pub fn audit_protocol(manifest: &PipelineManifest) -> Vec<String> {
+        let mut warnings = Vec::new();
+        for decision in &manifest.decisions {
+            if let Some(model_id) = &decision.model {
+                let log = ProtocolLog::new();
+                let events = log.events_for(model_id);
+                if events.is_empty() {
+                    warnings.push(format!(
+                        "L9: no protocol events available for model '{}' used by decision '{}'",
+                        model_id, decision.id
+                    ));
+                }
+            }
+        }
+        warnings
+    }
+
+    /// L9: cross-check decisions against an experimental protocol log.
+    ///
+    /// Rules (all governed by `ProtocolPolicy`):
+    /// - If a model used by a decision has no protocol events and
+    ///   `require_events_for_model` is set, the decision is `Indeterminate`.
+    /// - If the model's latest fit event is after the decision time and
+    ///   `forbid_fit_after_decision` is set, the decision is a `Violation`.
+    /// - If the model's latest deploy event is after the decision time and
+    ///   `forbid_deploy_after_decision` is set, the decision is a `Violation`.
+    /// - If the earliest deploy event is before the latest fit event and
+    ///   `forbid_deploy_before_fit` is set, the decision is a `Violation`.
+    pub fn audit(
+        manifest: &PipelineManifest,
+        log: &ProtocolLog,
+        policy: &ProtocolPolicy,
+    ) -> Vec<Finding> {
+        let mut findings = Vec::new();
+
+        for decision in &manifest.decisions {
+            let decision_time = decision.time.0;
+            let mut verdict: Option<Verdict> = None;
+
+            if let Some(model_id) = &decision.model {
+                let events = log.events_for(model_id);
+
+                if events.is_empty() {
+                    if policy.require_events_for_model {
+                        verdict = Some(Verdict::Indeterminate);
+                    }
+                } else {
+                    let fit_ats: Vec<i128> = events
+                        .iter()
+                        .filter(|e| e.kind == ProtocolEventKind::ModelFit)
+                        .map(|e| e.at)
+                        .collect();
+                    let deploy_ats: Vec<i128> = events
+                        .iter()
+                        .filter(|e| e.kind == ProtocolEventKind::ModelDeploy)
+                        .map(|e| e.at)
+                        .collect();
+
+                    if policy.forbid_fit_after_decision {
+                        if let Some(&fit) = fit_ats.iter().max() {
+                            if fit > decision_time {
+                                verdict = Some(Verdict::Violation);
+                            }
+                        }
+                    }
+
+                    if policy.forbid_deploy_after_decision && verdict.is_none() {
+                        if let Some(&deploy) = deploy_ats.iter().max() {
+                            if deploy > decision_time {
+                                verdict = Some(Verdict::Violation);
+                            }
+                        }
+                    }
+
+                    if policy.forbid_deploy_before_fit && verdict.is_none() {
+                        if let (Some(&earliest_deploy), Some(&latest_fit)) =
+                            (deploy_ats.iter().min(), fit_ats.iter().max())
+                        {
+                            if earliest_deploy < latest_fit {
+                                verdict = Some(Verdict::Violation);
+                            }
+                        }
+                    }
+
+                    if verdict.is_none()
+                        && policy.require_events_for_model
+                        && (fit_ats.is_empty() && deploy_ats.is_empty())
+                    {
+                        verdict = Some(Verdict::Indeterminate);
+                    }
+                }
+            }
+
+            if let Some(v) = verdict {
+                findings.push(Finding {
+                    class: "L9".to_string(),
+                    verdict: v,
+                    decision_id: Some(decision.id.clone()),
+                });
+            }
+        }
+
+        findings
+    }
+}
+
+impl Default for ProtocolAuditor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tlb_core::Stamp;
+    use tlb_manifest::{
+        Availability, CmpPolicy, DecisionDecl, ModelDecl, PipelineManifest, Preset, SourceDecl,
+        TaskProfile,
+    };
+
+    fn manifest_with_model(model_time: i128, decision_time: i128) -> PipelineManifest {
+        PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile {
+                preset: Preset::HistoricalReplay,
+                comparison: CmpPolicy::Strict,
+            },
+            sources: vec![SourceDecl {
+                id: "src1".into(),
+                role: None,
+                availability: Availability {
+                    earliest: Some(Stamp::new(0)),
+                    latest: Some(Stamp::new(50)),
+                },
+            }],
+            operators: vec![],
+            models: vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(model_time),
+                deployed: Some(Stamp::new(model_time)),
+            }],
+            decisions: vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(decision_time),
+                feature_cutoff: Some(Stamp::new(decision_time)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            vintages: None,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
+        }
+    }
+
+    fn event(id: &str, kind: ProtocolEventKind, at: i128, subject: &str) -> ProtocolEvent {
+        ProtocolEvent {
+            id: id.to_string(),
+            kind,
+            at,
+            subject: subject.to_string(),
+            note: None,
+        }
+    }
+
+    #[test]
+    fn jsonl_roundtrip_is_sorted() {
+        let mut log = ProtocolLog::new();
+        log.add(event("e2", ProtocolEventKind::ModelDeploy, 60, "m1"));
+        log.add(event("e1", ProtocolEventKind::ModelFit, 50, "m1"));
+
+        let jsonl = log.to_jsonl();
+        let parsed = ProtocolLog::from_jsonl(&jsonl).unwrap();
+        assert_eq!(parsed.events.len(), 2);
+        let ordered = parsed.events_for("m1");
+        assert_eq!(ordered[0].id, "e1");
+        assert_eq!(ordered[1].id, "e2");
+    }
+
+    #[test]
+    fn fit_after_decision_is_violation() {
+        let manifest = manifest_with_model(200, 100);
+        let mut log = ProtocolLog::new();
+        log.add(event("f1", ProtocolEventKind::ModelFit, 200, "m1"));
+        log.add(event("d1", ProtocolEventKind::ModelDeploy, 210, "m1"));
+
+        let findings = ProtocolAuditor::audit(&manifest, &log, &ProtocolPolicy::default());
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L9" && f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn missing_events_is_indeterminate() {
+        let manifest = manifest_with_model(50, 100);
+        let log = ProtocolLog::new();
+        let findings = ProtocolAuditor::audit(&manifest, &log, &ProtocolPolicy::default());
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L9" && f.verdict == Verdict::Indeterminate));
+    }
+
+    #[test]
+    fn clean_protocol_passes() {
+        let manifest = manifest_with_model(50, 100);
+        let mut log = ProtocolLog::new();
+        log.add(event("f1", ProtocolEventKind::ModelFit, 50, "m1"));
+        log.add(event("d1", ProtocolEventKind::ModelDeploy, 60, "m1"));
+        let findings = ProtocolAuditor::audit(&manifest, &log, &ProtocolPolicy::default());
+        assert!(
+            findings.is_empty(),
+            "expected no L9 findings, got {:?}",
+            findings
+        );
+    }
+
+    #[test]
+    fn deploy_before_fit_is_violation() {
+        let manifest = manifest_with_model(50, 100);
+        let mut log = ProtocolLog::new();
+        log.add(event("f1", ProtocolEventKind::ModelFit, 80, "m1"));
+        log.add(event("d1", ProtocolEventKind::ModelDeploy, 60, "m1"));
+        let findings = ProtocolAuditor::audit(&manifest, &log, &ProtocolPolicy::default());
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L9" && f.verdict == Verdict::Violation));
     }
 }

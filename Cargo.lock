@@ -59,7 +59,7 @@ checksum = "b0ae7ca74a3d1f19b1f0505dd53c9be96d8f4b54175516764124da7422cfb85e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.12",
+ "syn",
 ]
 
 [[package]]
@@ -77,17 +77,6 @@ dependencies = [
 
 [[package]]
 name = "syn"
-version = "2.0.119"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297"
-dependencies = [
- "proc-macro2",
- "quote",
- "unicode-ident",
-]
-
-[[package]]
-name = "syn"
 version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b72eeaa69e2cd64084ba427a92c2838858189ee7942021345e2e5cedf20f3ae5"
@@ -98,31 +87,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "thiserror"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6aaf5339b578ea85b50e080feb250a3e8ae8cfcdff9a461c9ec2904bc923f52"
-dependencies = [
- "thiserror-impl",
-]
-
-[[package]]
-name = "thiserror-impl"
-version = "1.0.69"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4fee6c4efc90059e10f81e6d42c60a18f76588c3d74cb83a0b242a2b6c7504c1"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "tlb-adversarial"
 version = "0.1.0"
-dependencies = [
- "tlb-core",
-]
 
 [[package]]
 name = "tlb-assurance"
@@ -138,9 +104,6 @@ dependencies = [
 [[package]]
 name = "tlb-bench"
 version = "0.1.0"
-dependencies = [
- "tlb-core",
-]
 
 [[package]]
 name = "tlb-cli"
@@ -148,11 +111,12 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "tlb-assurance",
  "tlb-core",
+ "tlb-dataset",
  "tlb-detect",
  "tlb-lineage",
  "tlb-manifest",
+ "tlb-protocol",
  "tlb-report",
 ]
 
@@ -170,14 +134,13 @@ name = "tlb-core"
 version = "0.1.0"
 dependencies = [
  "serde",
- "serde_json",
- "thiserror",
 ]
 
 [[package]]
 name = "tlb-dataset"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tlb-core",
 ]
 
@@ -187,6 +150,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tlb-core",
+ "tlb-dataset",
  "tlb-lineage",
  "tlb-manifest",
 ]
@@ -212,6 +176,8 @@ dependencies = [
 name = "tlb-protocol"
 version = "0.1.0"
 dependencies = [
+ "serde",
+ "serde_json",
  "tlb-core",
  "tlb-manifest",
 ]
@@ -220,6 +186,7 @@ dependencies = [
 name = "tlb-refpipes"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tlb-manifest",
 ]
 
@@ -229,7 +196,6 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
- "tlb-assurance",
  "tlb-core",
  "tlb-manifest",
 ]
@@ -237,9 +203,6 @@ dependencies = [
 [[package]]
 name = "tlb-sandbox"
 version = "0.1.0"
-dependencies = [
- "tlb-core",
-]
 
 [[package]]
 name = "unicode-ident"

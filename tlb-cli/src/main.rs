@@ -7,18 +7,46 @@ fn main() {
     let args_len = args.len();
 
     if args_len < 3 || args[1] != "audit" {
-        eprintln!("Usage: tlb-cli audit <manifest.json> [--out DIR]");
+        eprintln!("Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]");
         process::exit(1);
     }
 
     let manifest_path = &args[2];
     let mut out_dir = ".".to_string();
-    if args_len >= 4 && args[3] == "--out" {
-        if args_len >= 5 {
-            out_dir = args[4].clone();
-        } else {
-            eprintln!("Error: '--out' requires a directory argument");
-            process::exit(1);
+    let mut vintages_dir: Option<String> = None;
+    let mut protocol_log_path: Option<String> = None;
+
+    let mut i = 3;
+    while i < args_len {
+        match args[i].as_str() {
+            "--out" => {
+                if i + 1 >= args_len {
+                    eprintln!("Error: '--out' requires a directory argument");
+                    process::exit(1);
+                }
+                out_dir = args[i + 1].clone();
+                i += 2;
+            }
+            "--vintages" => {
+                if i + 1 >= args_len {
+                    eprintln!("Error: '--vintages' requires a directory argument");
+                    process::exit(1);
+                }
+                vintages_dir = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--protocol-log" => {
+                if i + 1 >= args_len {
+                    eprintln!("Error: '--protocol-log' requires a file argument");
+                    process::exit(1);
+                }
+                protocol_log_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            other => {
+                eprintln!("Error: unknown argument '{}'", other);
+                process::exit(1);
+            }
         }
     }
 
@@ -40,8 +68,45 @@ fn main() {
         process::exit(1);
     }
 
-    let findings = tlb_detect::StructuralDetector::run_checks(&manifest);
-    let has_breach = findings.iter().any(|f| f.verdict == Verdict::Violation);
+    // Load vintage chains when --vintages DIR is provided.
+    let dataset_store = match &vintages_dir {
+        Some(dir) => match tlb_dataset::DatasetStore::load_from_dir(dir) {
+            Ok(store) => Some(store),
+            Err(e) => {
+                eprintln!("Failed to load vintages from '{}': {}", dir, e);
+                process::exit(1);
+            }
+        },
+        None => None,
+    };
+
+    let mut findings =
+        tlb_detect::StructuralDetector::run_checks(&manifest, dataset_store.as_ref());
+
+    // Protocol log: CLI flag overrides the path declared in the manifest.
+    let log_path = protocol_log_path
+        .clone()
+        .or_else(|| manifest.protocol_log.as_ref().map(|c| c.path.clone()));
+
+    if let Some(path) = log_path {
+        match tlb_protocol::ProtocolLog::load(&path) {
+            Ok(log) => {
+                let policy = tlb_protocol::ProtocolPolicy::default();
+                findings.extend(tlb_protocol::ProtocolAuditor::audit(
+                    &manifest, &log, &policy,
+                ));
+            }
+            Err(e) => {
+                eprintln!("Failed to load protocol log '{}': {}", path, e);
+                process::exit(1);
+            }
+        }
+    }
+
+    let has_breach = findings
+        .iter()
+        .any(|f| f.verdict == Verdict::Violation || f.verdict == Verdict::StructuralProof);
+    let has_indeterminate = findings.iter().any(|f| f.verdict == Verdict::Indeterminate);
 
     // Generate and save report
     let report = tlb_report::generate_report(manifest, findings);
@@ -52,10 +117,22 @@ fn main() {
     }
 
     if has_breach {
-        println!("Audit complete. Leak detected (exit code 2). Report saved to {}", report_path);
+        println!(
+            "Audit complete. Leak detected (exit code 2). Report saved to {}",
+            report_path
+        );
+        process::exit(2);
+    } else if has_indeterminate {
+        println!(
+            "Audit complete. Not verified (exit code 2). Report saved to {}",
+            report_path
+        );
         process::exit(2);
     } else {
-        println!("Audit complete. PASS (exit code 0). Report saved to {}", report_path);
+        println!(
+            "Audit complete. PASS (exit code 0). Report saved to {}",
+            report_path
+        );
         process::exit(0);
     }
 }

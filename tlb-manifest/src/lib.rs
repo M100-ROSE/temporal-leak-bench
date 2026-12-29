@@ -54,6 +54,8 @@ pub enum OperatorKind {
     Window,
     Conditional,
     Opaque,
+    Transform,
+    Stateful,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -95,6 +97,37 @@ pub struct DecisionDecl {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct VintageSource {
+    pub id: String,
+    pub path: String,
+    #[serde(default)]
+    pub release_field: String,
+    #[serde(default)]
+    pub valid_from_field: String,
+    #[serde(default)]
+    pub valid_to_field: String,
+    #[serde(default)]
+    pub value_field: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub struct ProtocolLogConfig {
+    pub path: String,
+    #[serde(default = "default_protocol_format")]
+    pub format: String,
+    #[serde(default)]
+    pub include_findings: bool,
+    #[serde(default)]
+    pub include_vintage_resolution: bool,
+}
+
+fn default_protocol_format() -> String {
+    "jsonl".to_string()
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TaskProfile {
     pub preset: Preset,
@@ -110,4 +143,59 @@ pub struct PipelineManifest {
     pub operators: Vec<OperatorDecl>,
     pub models: Vec<ModelDecl>,
     pub decisions: Vec<DecisionDecl>,
+    #[serde(default)]
+    pub vintages: Option<Vec<VintageSource>>,
+    #[serde(default)]
+    pub protocol_log: Option<ProtocolLogConfig>,
+    #[serde(default)]
+    pub order_by: Option<String>,
+    #[serde(default)]
+    pub label_availability: Option<Availability>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_manifest_deserialization_with_vintages_and_protocol_log() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": {
+                "preset": "historical_replay",
+                "comparison": "strict"
+            },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": [],
+            "vintages": [
+                {
+                    "id": "v1",
+                    "path": "path/to/vintage",
+                    "release_field": "release_time",
+                    "valid_from_field": "valid_from",
+                    "valid_to_field": "valid_to",
+                    "value_field": "value"
+                }
+            ],
+            "protocol_log": {
+                "path": "path/to/log",
+                "format": "json",
+                "include_findings": true,
+                "include_vintage_resolution": false
+            },
+            "order_by": "timestamp",
+            "label_availability": null
+        }"#;
+
+        let manifest: PipelineManifest =
+            serde_json::from_str(manifest_json).expect("Manifest deserialization should work");
+        assert_eq!(manifest.vintages.unwrap().len(), 1);
+        let protocol_log = manifest.protocol_log.as_ref().unwrap();
+        assert_eq!(protocol_log.path, "path/to/log");
+        assert_eq!(protocol_log.format, "json");
+        assert!(protocol_log.include_findings);
+        assert!(!protocol_log.include_vintage_resolution);
+    }
 }
