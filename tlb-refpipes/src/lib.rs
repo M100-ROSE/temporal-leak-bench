@@ -52,8 +52,10 @@ impl RefPipes {
             return Err(format!("invalid fixture name: '{}'", name));
         }
         let path = Self::fixtures_dir().join(name);
-        let content = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        serde_json::from_str(&content).map_err(|e| e.to_string())
+        let content = std::fs::read_to_string(&path)
+            .map_err(|e| format!("failed to read fixture '{}': {}", name, e))?;
+        serde_json::from_str(&content)
+            .map_err(|e| format!("failed to parse fixture '{}': {}", name, e))
     }
 }
 
@@ -81,7 +83,13 @@ mod tests {
 
     #[test]
     fn load_by_name_returns_err_for_missing_or_invalid() {
-        assert!(RefPipes::load_by_name("does_not_exist.json").is_err());
+        let name = "does_not_exist.json";
+        let err = RefPipes::load_by_name(name).unwrap_err();
+        assert!(
+            err.contains(name),
+            "error should include fixture name: {}",
+            err
+        );
     }
 
     #[test]

@@ -124,7 +124,29 @@ Códigos de saída:
 - `2` — vazamento ou não verificado (`Violation`, `StructuralProof` ou
   `Indeterminate`)
 - `1` — erro (manifesto inválido, arquivo inexistente, modelo inexistente,
-  manifesto sem decisões, cadeia `chain_*.json` inválida em `--vintages`, etc.)
+  manifesto sem decisões, cadeia `chain_*.json` inválida em `--vintages`,
+  flag duplicada, valor vazio para flag ou argumento não-UTF8, etc.)
+
+## Blindagem e desempenho
+
+- **Lints e perfil de build**: `unsafe_code = "forbid"` via workspace lints
+  (`[lints] workspace = true` em todas as crates); perfil release com
+  `lto = "thin"` e `codegen-units = 1`.
+- **Leitura e escrita seguras**: leitura limitada de arquivos
+  (`read_text_limited`: 16 MiB para manifesto/chain, 256 MiB para log de
+  protocolo) e escrita atômica (`write_text_atomic`) dos relatórios, logs e
+  cadeias.
+- **Validações estritas**: ids vazios ou só com whitespace são rejeitados na
+  linhagem; ids derivados de arquivos `chain_*.json` são validados; eventos de
+  protocolo sem `id`/`subject` são rejeitados; `id` duplicado é rejeitado; o CLI
+  rejeita flags duplicadas e valores vazios e trata argumentos não-UTF8 sem
+  panic.
+- **Otimizações de desempenho**: intervalos, labels e índice de modelos são
+  computados uma vez por auditoria; BFS em `label_ids`; `topological_order` sem
+  busca O(n²); auditoria L9 agrupada por subject.
+- **Benchmark real**: `tlb-bench::measure_audit_fixtures(iterations)` mede a
+  execução real de `StructuralDetector::run_checks` sobre as fixtures
+  (`BenchSummary { iterations, fixtures, total_findings, elapsed_ms }`).
 
 ## Fixtures
 
@@ -151,9 +173,9 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (199 testes): 50 em `tlb-detect`, 18 em `tlb-lineage`, 13 em
-`tlb-assurance`, 19 em `tlb-protocol`, 10 em `tlb-dataset`, 13 em `tlb-core`,
-10 em `tlb-contract`, 9 em `tlb-manifest`, 9 em `tlb-report`, 8 em
-`tlb-refpipes`, 3 em `tlb-adversarial`, 3 em `tlb-bench`, 4 em `tlb-sandbox`,
-3 de lib em `tlb-cli`, 16 de CLI em `tlb-cli/tests/cli_errors.rs`, 5 em
+Suíte atual (227 testes): 54 em `tlb-detect`, 21 em `tlb-lineage`, 14 em
+`tlb-assurance`, 22 em `tlb-protocol`, 11 em `tlb-dataset`, 22 em `tlb-core`,
+10 em `tlb-contract`, 9 em `tlb-manifest`, 10 em `tlb-report`, 8 em
+`tlb-refpipes`, 3 em `tlb-adversarial`, 7 em `tlb-bench`, 4 em `tlb-sandbox`,
+3 de lib em `tlb-cli`, 18 de CLI em `tlb-cli/tests/cli_errors.rs`, 5 em
 `tlb-cli/tests/cli_exit_codes.rs` e 6 em `tlb-cli/tests/f2_flags.rs`.

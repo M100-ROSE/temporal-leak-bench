@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
-use tlb_core::Finding;
+use tlb_core::{read_text_limited, write_text_atomic, Finding};
 use tlb_manifest::PipelineManifest;
+
+const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,6 +29,11 @@ impl Report {
         let mut s = String::new();
         s.push_str("# Temporal Leak Bench Report\n\n");
 
+        let certified_safe = self
+            .findings
+            .iter()
+            .filter(|f| f.verdict == tlb_core::Verdict::CertifiedSafe)
+            .count();
         let violations = self
             .findings
             .iter()
@@ -43,8 +50,9 @@ impl Report {
             .filter(|f| f.verdict == tlb_core::Verdict::Indeterminate)
             .count();
         s.push_str(&format!(
-            "Findings: {} (violations={}, proofs={}, indeterminate={})\n\n",
+            "Findings: {} (certified_safe={}, violations={}, proofs={}, indeterminate={})\n\n",
             self.findings.len(),
+            certified_safe,
             violations,
             proofs,
             indeterminate
@@ -65,20 +73,22 @@ pub fn generate_report(manifest: PipelineManifest, findings: Vec<Finding>) -> Re
 }
 
 pub fn load_manifest(path: &str) -> Result<PipelineManifest, String> {
-    let content = std::fs::read_to_string(path)
+    let content = read_text_limited(path, MAX_MANIFEST_BYTES)
         .map_err(|e| format!("failed to read manifest '{}': {}", path, e))?;
     serde_json::from_str(&content)
         .map_err(|e| format!("failed to parse manifest '{}': {}", path, e))
 }
 
 pub fn save_report(report: &Report, path: &str) -> Result<(), String> {
-    let json = report.to_json().map_err(|e| e.to_string())?;
-    std::fs::write(path, json).map_err(|e| e.to_string())
+    let json = report
+        .to_json()
+        .map_err(|e| format!("failed to save report '{}': {}", path, e))?;
+    write_text_atomic(path, &json).map_err(|e| format!("failed to save report '{}': {}", path, e))
 }
 
 pub fn save_markdown(report: &Report, path: &str) -> Result<(), String> {
-    std::fs::write(path, report.to_markdown())
-        .map_err(|e| format!("failed to write markdown report '{}': {}", path, e))
+    write_text_atomic(path, &report.to_markdown())
+        .map_err(|e| format!("failed to save markdown '{}': {}", path, e))
 }
 
 #[cfg(test)]
@@ -171,7 +181,9 @@ mod tests {
         );
         let md = report.to_markdown();
         assert!(md.starts_with("# Temporal Leak Bench Report\n\n"));
-        assert!(md.contains("Findings: 3 (violations=1, proofs=1, indeterminate=1)"));
+        assert!(
+            md.contains("Findings: 3 (certified_safe=0, violations=1, proofs=1, indeterminate=1)")
+        );
         assert!(md.contains("- L1 (dec1): FAIL\n"));
         assert!(md.contains("- L5: PROOF\n"));
         assert!(md.contains("- L3 (dec1): IND\n"));
@@ -183,7 +195,7 @@ mod tests {
         let md = report.to_markdown();
         assert_eq!(
             md,
-            "# Temporal Leak Bench Report\n\nFindings: 0 (violations=0, proofs=0, indeterminate=0)\n\n"
+            "# Temporal Leak Bench Report\n\nFindings: 0 (certified_safe=0, violations=0, proofs=0, indeterminate=0)\n\n"
         );
     }
 
@@ -268,7 +280,55 @@ mod tests {
             .join(format!("tlb-report-missing-{}", std::process::id()))
             .join("nested")
             .join("report.json");
-        let result = save_report(&report, path.to_str().unwrap());
-        assert!(result.is_err());
+        let err = save_report(&report, path.to_str().unwrap()).unwrap_err();
+        assert!(
+            err.contains(path.to_str().unwrap()),
+            "error should include path, got: {}",
+            err
+        );
+        assert!(
+            err.contains("failed to save report"),
+            "unexpected error: {}",
+            err
+        );
+    }
+
+    #[test]
+    fn markdown_includes_certified_safe_and_counts_sum_to_total() {
+        let report = Report::new(
+            manifest(),
+            vec![
+                Finding {
+                    class: "L1".into(),
+                    verdict: Verdict::CertifiedSafe,
+                    decision_id: None,
+                },
+                Finding {
+                    class: "L3".into(),
+                    verdict: Verdict::Violation,
+                    decision_id: Some("dec1".into()),
+                },
+                Finding {
+                    class: "L5".into(),
+                    verdict: Verdict::StructuralProof,
+                    decision_id: None,
+                },
+                Finding {
+                    class: "L7".into(),
+                    verdict: Verdict::Indeterminate,
+                    decision_id: Some("dec1".into()),
+                },
+            ],
+        );
+        let md = report.to_markdown();
+        assert!(
+            md.contains("Findings: 4 (certified_safe=1, violations=1, proofs=1, indeterminate=1)"),
+            "unexpected markdown: {}",
+            md
+        );
+        assert!(md.contains("- L1: PASS\n"), "unexpected markdown: {}", md);
+
+        let (cs, v, p, i) = (1, 1, 1, 1);
+        assert_eq!(cs + v + p + i, report.findings.len());
     }
 }

@@ -169,6 +169,35 @@ impl Lineage {
             ));
         }
 
+        // Ids must be non-empty (after trim) for every declared entity.
+        if let Some(vintages) = &manifest.vintages {
+            for vintage in vintages {
+                if vintage.id.trim().is_empty() {
+                    return Err("empty vintage id".to_string());
+                }
+            }
+        }
+        for source in &manifest.sources {
+            if source.id.trim().is_empty() {
+                return Err("empty source id".to_string());
+            }
+        }
+        for op in &manifest.operators {
+            if op.id.trim().is_empty() {
+                return Err("empty operator id".to_string());
+            }
+        }
+        for model in &manifest.models {
+            if model.id.trim().is_empty() {
+                return Err("empty model id".to_string());
+            }
+        }
+        for decision in &manifest.decisions {
+            if decision.id.trim().is_empty() {
+                return Err("empty decision id".to_string());
+            }
+        }
+
         if let Some(vintages) = &manifest.vintages {
             let mut vintage_ids: HashSet<&str> = HashSet::new();
             for vintage in vintages {
@@ -297,16 +326,13 @@ impl Lineage {
 
         // Map back to operator references in the computed canonical order.
         let order_set: BTreeSet<&str> = order.iter().copied().collect();
+        let position: HashMap<&str, usize> =
+            order.iter().enumerate().map(|(i, &id)| (id, i)).collect();
         let mut result: Vec<&tlb_manifest::OperatorDecl> = operators
             .iter()
             .filter(|o| order_set.contains(o.id.as_str()))
             .collect();
-        result.sort_by_key(|o| {
-            order
-                .iter()
-                .position(|&id| id == o.id.as_str())
-                .unwrap_or(usize::MAX)
-        });
+        result.sort_by_key(|o| position.get(o.id.as_str()).copied().unwrap_or(usize::MAX));
 
         result
     }
@@ -810,5 +836,147 @@ mod tests {
         // Distinct vintage ids pass even if they are not declared as sources.
         m.vintages = Some(vec![vintage("v1"), vintage("v2")]);
         assert!(Lineage::validate(&m).is_ok());
+    }
+
+    fn vintage_decl(id: &str) -> tlb_manifest::VintageSource {
+        tlb_manifest::VintageSource {
+            id: id.to_string(),
+            path: "vintages".to_string(),
+            release_field: String::new(),
+            valid_from_field: String::new(),
+            valid_to_field: String::new(),
+            value_field: String::new(),
+        }
+    }
+
+    #[test]
+    fn validate_rejects_empty_ids_for_all_entity_types() {
+        let empty_source = manifest(
+            vec![source("   ", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![],
+        );
+        assert_eq!(
+            Lineage::validate(&empty_source).unwrap_err(),
+            "empty source id"
+        );
+
+        let empty_op = manifest(
+            vec![],
+            vec![op("", OperatorKind::Derive, &[])],
+            vec![],
+            vec![],
+        );
+        assert_eq!(
+            Lineage::validate(&empty_op).unwrap_err(),
+            "empty operator id"
+        );
+
+        let empty_model = manifest(vec![], vec![], vec![model(" \t", &[], 1, Some(2))], vec![]);
+        assert_eq!(
+            Lineage::validate(&empty_model).unwrap_err(),
+            "empty model id"
+        );
+
+        let empty_decision = manifest(vec![], vec![], vec![], vec![decision("", 10, &[], None)]);
+        assert_eq!(
+            Lineage::validate(&empty_decision).unwrap_err(),
+            "empty decision id"
+        );
+
+        let mut empty_vintage = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![decision("dec1", 100, &[], None)],
+        );
+        empty_vintage.vintages = Some(vec![vintage_decl("  ")]);
+        assert_eq!(
+            Lineage::validate(&empty_vintage).unwrap_err(),
+            "empty vintage id"
+        );
+
+        // A clean manifest with all id kinds non-empty still passes.
+        let mut clean = manifest(
+            vec![source("src1", Some(0), Some(50))],
+            vec![op("op1", OperatorKind::Derive, &["src1"])],
+            vec![model("m1", &["op1"], 60, Some(70))],
+            vec![decision("dec1", 100, &["op1"], Some("m1"))],
+        );
+        clean.vintages = Some(vec![vintage_decl("v1")]);
+        assert!(Lineage::validate(&clean).is_ok());
+    }
+
+    #[test]
+    fn topological_order_chain_of_200_in_reverse_is_linear_and_correct() {
+        let mut ops: Vec<OperatorDecl> = Vec::with_capacity(200);
+        for i in (0..200).rev() {
+            let id = format!("op_{:03}", i);
+            let inputs = if i == 0 {
+                vec![]
+            } else {
+                vec![format!("op_{:03}", i - 1)]
+            };
+            ops.push(OperatorDecl {
+                id,
+                kind: OperatorKind::Derive,
+                inputs,
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            });
+        }
+        let ordered = Lineage::topological_order(&ops);
+        assert_eq!(ordered.len(), 200);
+        assert_eq!(ordered[0].id, "op_000");
+        assert_eq!(ordered[199].id, "op_199");
+        let pos: HashMap<&str, usize> = ordered
+            .iter()
+            .enumerate()
+            .map(|(i, o)| (o.id.as_str(), i))
+            .collect();
+        for i in 1..200 {
+            let prev = format!("op_{:03}", i - 1);
+            let cur = format!("op_{:03}", i);
+            assert!(
+                pos[prev.as_str()] < pos[cur.as_str()],
+                "dependency {} must precede {}",
+                prev,
+                cur
+            );
+        }
+    }
+
+    #[test]
+    fn topological_order_independent_operator_keeps_canonical_position() {
+        let mut ops = Vec::new();
+        for i in (0..50).rev() {
+            let id = format!("op_{:03}", i);
+            let inputs = if i == 0 {
+                vec![]
+            } else {
+                vec![format!("op_{:03}", i - 1)]
+            };
+            ops.push(OperatorDecl {
+                id,
+                kind: OperatorKind::Derive,
+                inputs,
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            });
+        }
+        ops.push(op("aaa_ind", OperatorKind::Derive, &[]));
+        let ordered = Lineage::topological_order(&ops);
+        let ids: Vec<&str> = ordered.iter().map(|o| o.id.as_str()).collect();
+        assert_eq!(ids.len(), 51);
+        // Independent root lexicographically first is emitted first; the
+        // remaining chain follows in topological order.
+        assert_eq!(ids[0], "aaa_ind");
+        assert_eq!(ids[1], "op_000");
+        assert_eq!(ids[50], "op_049");
     }
 }

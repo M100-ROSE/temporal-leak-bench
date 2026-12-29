@@ -4,7 +4,16 @@ use std::process;
 use tlb_core::Verdict;
 
 fn main() {
-    let args: Vec<String> = env::args().collect();
+    let args: Vec<String> = match env::args_os()
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<String>, _>>()
+    {
+        Ok(args) => args,
+        Err(_) => {
+            eprintln!("Error: invalid UTF-8 in command-line argument");
+            process::exit(1);
+        }
+    };
     let args_len = args.len();
 
     if args_len >= 2 {
@@ -28,31 +37,61 @@ fn main() {
 
     let manifest_path = &args[2];
     let mut out_dir = ".".to_string();
+    let mut into_out = false;
     let mut vintages_dir: Option<String> = None;
+    let mut into_vintages = false;
     let mut protocol_log_path: Option<String> = None;
+    let mut into_protocol_log = false;
 
     let mut i = 3;
     while i < args_len {
         match args[i].as_str() {
             "--out" => {
+                if into_out {
+                    eprintln!("Error: duplicate argument '--out'");
+                    process::exit(1);
+                }
+                into_out = true;
                 if i + 1 >= args_len {
                     eprintln!("Error: '--out' requires a directory argument");
+                    process::exit(1);
+                }
+                if args[i + 1].is_empty() {
+                    eprintln!("Error: '--out' requires a non-empty argument");
                     process::exit(1);
                 }
                 out_dir = args[i + 1].clone();
                 i += 2;
             }
             "--vintages" => {
+                if into_vintages {
+                    eprintln!("Error: duplicate argument '--vintages'");
+                    process::exit(1);
+                }
+                into_vintages = true;
                 if i + 1 >= args_len {
                     eprintln!("Error: '--vintages' requires a directory argument");
+                    process::exit(1);
+                }
+                if args[i + 1].is_empty() {
+                    eprintln!("Error: '--vintages' requires a non-empty argument");
                     process::exit(1);
                 }
                 vintages_dir = Some(args[i + 1].clone());
                 i += 2;
             }
             "--protocol-log" => {
+                if into_protocol_log {
+                    eprintln!("Error: duplicate argument '--protocol-log'");
+                    process::exit(1);
+                }
+                into_protocol_log = true;
                 if i + 1 >= args_len {
                     eprintln!("Error: '--protocol-log' requires a file argument");
+                    process::exit(1);
+                }
+                if args[i + 1].is_empty() {
+                    eprintln!("Error: '--protocol-log' requires a non-empty argument");
                     process::exit(1);
                 }
                 protocol_log_path = Some(args[i + 1].clone());

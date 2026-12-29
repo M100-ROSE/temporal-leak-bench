@@ -1,8 +1,8 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use tlb_core::{Ext, Finding, Interval, Verdict};
 use tlb_dataset::DatasetStore;
 use tlb_lineage::Lineage;
-use tlb_manifest::{CmpPolicy, OperatorKind, PipelineManifest, SourceRole};
+use tlb_manifest::{CmpPolicy, ModelDecl, OperatorKind, PipelineManifest, SourceRole};
 
 pub struct StructuralDetector;
 
@@ -100,11 +100,10 @@ impl StructuralDetector {
         Self
     }
 
-    /// L1: feature availability (`latest`, capped by `feature_cutoff`) must not
-    /// exceed the decision instant under the configured comparison policy.
-    /// Missing or unknown data is not verified (never PASS).
-    pub fn detect_l1(manifest: &PipelineManifest) -> Vec<Finding> {
-        let intervals = Lineage::compute_intervals(manifest);
+    fn detect_l1_with(
+        manifest: &PipelineManifest,
+        intervals: &HashMap<String, Interval>,
+    ) -> Vec<Finding> {
         let mut findings = Vec::new();
 
         for decision in &manifest.decisions {
@@ -115,7 +114,7 @@ impl StructuralDetector {
             for feature in &decision.features {
                 let mut leak = false;
 
-                if !verify_feature(&intervals, feature, decision_time, policy) {
+                if !verify_feature(intervals, feature, decision_time, policy) {
                     leak = true;
                 }
 
@@ -146,6 +145,14 @@ impl StructuralDetector {
         findings
     }
 
+    /// L1: feature availability (`latest`, capped by `feature_cutoff`) must not
+    /// exceed the decision instant under the configured comparison policy.
+    /// Missing or unknown data is not verified (never PASS).
+    pub fn detect_l1(manifest: &PipelineManifest) -> Vec<Finding> {
+        let intervals = Lineage::compute_intervals(manifest);
+        Self::detect_l1_with(manifest, &intervals)
+    }
+
     /// L2: model inputs must have existed by fit time, fit_completion must not
     /// be after the decision instant, and deployed must exist and not be after
     /// the decision instant.
@@ -153,15 +160,22 @@ impl StructuralDetector {
     /// Emits at most one finding per decision: `Violation` if any check fails,
     /// or `Indeterminate` if the decision references a model id that is not
     /// declared in the manifest.
-    pub fn detect_l2(manifest: &PipelineManifest) -> Vec<Finding> {
-        let intervals = Lineage::compute_intervals(manifest);
+    fn model_index(manifest: &PipelineManifest) -> HashMap<&str, &ModelDecl> {
+        manifest.models.iter().map(|m| (m.id.as_str(), m)).collect()
+    }
+
+    fn detect_l2_with(
+        manifest: &PipelineManifest,
+        intervals: &HashMap<String, Interval>,
+        models: &HashMap<&str, &ModelDecl>,
+    ) -> Vec<Finding> {
         let mut findings = Vec::new();
 
         for decision in &manifest.decisions {
             let decision_time = decision.time.0;
 
             if let Some(model_id) = &decision.model {
-                match manifest.models.iter().find(|m| m.id == *model_id) {
+                match models.get(model_id.as_str()).copied() {
                     Some(model) => {
                         let fit = model.fit_completion.0;
                         let deployed = model.deployed.map(|d| d.0);
@@ -171,7 +185,7 @@ impl StructuralDetector {
 
                         // Check each model input: data must have existed by fit time
                         for input in &model.inputs {
-                            if !verify_model_input(&intervals, input, fit) {
+                            if !verify_model_input(intervals, input, fit) {
                                 violated = true;
                             }
                         }
@@ -203,39 +217,48 @@ impl StructuralDetector {
         findings
     }
 
+    pub fn detect_l2(manifest: &PipelineManifest) -> Vec<Finding> {
+        let intervals = Lineage::compute_intervals(manifest);
+        let models = Self::model_index(manifest);
+        Self::detect_l2_with(manifest, &intervals, &models)
+    }
+
     /// Returns all ids that carry the label mark, either declared directly on a
     /// source via `role: "label"` or propagated transitively through operators.
+    ///
+    /// Uses a BFS over the input→consumer adjacency built once (`O(V + E)`).
     fn label_ids(manifest: &PipelineManifest) -> HashSet<&str> {
-        let mut labels: HashSet<&str> = manifest
-            .sources
-            .iter()
-            .filter(|s| s.role == Some(SourceRole::Label))
-            .map(|s| s.id.as_str())
-            .collect();
-
-        loop {
-            let mut changed = false;
-            for op in &manifest.operators {
-                if labels.contains(op.id.as_str()) {
-                    continue;
-                }
-                if op.inputs.iter().any(|i| labels.contains(i.as_str())) {
-                    labels.insert(op.id.as_str());
-                    changed = true;
-                }
+        let mut consumers: HashMap<&str, Vec<&str>> = HashMap::new();
+        for op in &manifest.operators {
+            for input in &op.inputs {
+                consumers
+                    .entry(input.as_str())
+                    .or_default()
+                    .push(op.id.as_str());
             }
-            if !changed {
-                break;
+        }
+
+        let mut labels: HashSet<&str> = HashSet::new();
+        let mut queue: VecDeque<&str> = VecDeque::new();
+        for source in &manifest.sources {
+            if source.role == Some(SourceRole::Label) && labels.insert(source.id.as_str()) {
+                queue.push_back(source.id.as_str());
+            }
+        }
+        while let Some(current) = queue.pop_front() {
+            if let Some(ops) = consumers.get(current) {
+                for &op_id in ops {
+                    if labels.insert(op_id) {
+                        queue.push_back(op_id);
+                    }
+                }
             }
         }
 
         labels
     }
 
-    /// L6: label must be declared via source field (`role: "label"`) and cannot be used as a feature,
-    /// even transitively through operators.
-    pub fn detect_l6(manifest: &PipelineManifest) -> Vec<Finding> {
-        let labeled = Self::label_ids(manifest);
+    fn detect_l6_with(manifest: &PipelineManifest, labeled: &HashSet<&str>) -> Vec<Finding> {
         let mut findings = Vec::new();
 
         for decision in &manifest.decisions {
@@ -255,6 +278,13 @@ impl StructuralDetector {
         findings
     }
 
+    /// L6: label must be declared via source field (`role: "label"`) and cannot be used as a feature,
+    /// even transitively through operators.
+    pub fn detect_l6(manifest: &PipelineManifest) -> Vec<Finding> {
+        let labeled = Self::label_ids(manifest);
+        Self::detect_l6_with(manifest, &labeled)
+    }
+
     /// L3: feature availability vs decision deadline (contaminated
     /// normalization path).
     ///
@@ -262,11 +292,10 @@ impl StructuralDetector {
     /// that violates the comparison policy or the feature cutoff is a
     /// `Violation`. A feature whose interval cannot be resolved (missing or
     /// unknown) is `Indeterminate` — never CertifiedSafe.
-    pub fn detect_l3(
+    fn detect_l3_with(
         manifest: &PipelineManifest,
-        _dataset_store: Option<&DatasetStore>,
+        intervals: &HashMap<String, Interval>,
     ) -> Vec<Finding> {
-        let intervals = Lineage::compute_intervals(manifest);
         let policy = manifest.task.comparison;
         let mut findings = Vec::new();
 
@@ -308,6 +337,14 @@ impl StructuralDetector {
         findings
     }
 
+    pub fn detect_l3(
+        manifest: &PipelineManifest,
+        _dataset_store: Option<&DatasetStore>,
+    ) -> Vec<Finding> {
+        let intervals = Lineage::compute_intervals(manifest);
+        Self::detect_l3_with(manifest, &intervals)
+    }
+
     /// L5: vintage chain validation (invariant I5).
     ///
     /// Revisable series are declared in `manifest.vintages`. For every decision
@@ -319,8 +356,9 @@ impl StructuralDetector {
     ///   the decision instant was released after the deadline
     ///   (`feature_cutoff` when present, else the decision time), emit a
     ///   `StructuralProof` violation.
-    pub fn detect_l5(
+    fn detect_l5_with(
         manifest: &PipelineManifest,
+        models: &HashMap<&str, &ModelDecl>,
         dataset_store: Option<&DatasetStore>,
     ) -> Vec<Finding> {
         let coll: std::collections::BTreeSet<&str> = manifest
@@ -339,20 +377,20 @@ impl StructuralDetector {
             let time = decision.time.0;
             let deadline = decision.feature_cutoff.map(|c| c.0).unwrap_or(time);
 
-            let mut deps: Vec<&str> = Vec::new();
+            let mut deps: std::collections::BTreeSet<&str> = std::collections::BTreeSet::new();
             for feature in &decision.features {
                 if coll.contains(feature.as_str()) {
-                    deps.push(feature.as_str());
+                    deps.insert(feature.as_str());
                 }
             }
             if let Some(model_id) = &decision.model {
                 if coll.contains(model_id.as_str()) {
-                    deps.push(model_id.as_str());
+                    deps.insert(model_id.as_str());
                 }
-                if let Some(model) = manifest.models.iter().find(|m| m.id == *model_id) {
+                if let Some(model) = models.get(model_id.as_str()).copied() {
                     for input in &model.inputs {
                         if coll.contains(input.as_str()) {
-                            deps.push(input.as_str());
+                            deps.insert(input.as_str());
                         }
                     }
                 }
@@ -370,7 +408,7 @@ impl StructuralDetector {
                     missing = true;
                 }
                 Some(store) => {
-                    for dep in &deps {
+                    for &dep in &deps {
                         let chain = match store.get_chain(dep) {
                             Some(c) => c,
                             None => {
@@ -429,17 +467,24 @@ impl StructuralDetector {
         findings
     }
 
+    pub fn detect_l5(
+        manifest: &PipelineManifest,
+        dataset_store: Option<&DatasetStore>,
+    ) -> Vec<Finding> {
+        let models = Self::model_index(manifest);
+        Self::detect_l5_with(manifest, &models, dataset_store)
+    }
+
     /// L7: label availability check.
     ///
     /// A label consumed as a feature must be fully available before the
     /// decision deadline; a label interval that cannot be resolved is
     /// `Indeterminate`.
-    pub fn detect_l7(
+    fn detect_l7_with(
         manifest: &PipelineManifest,
-        _dataset_store: Option<&DatasetStore>,
+        intervals: &HashMap<String, Interval>,
+        labeled: &HashSet<&str>,
     ) -> Vec<Finding> {
-        let labeled = Self::label_ids(manifest);
-        let intervals = Lineage::compute_intervals(manifest);
         let policy = manifest.task.comparison;
 
         let mut findings = Vec::new();
@@ -485,24 +530,32 @@ impl StructuralDetector {
         findings
     }
 
+    pub fn detect_l7(
+        manifest: &PipelineManifest,
+        _dataset_store: Option<&DatasetStore>,
+    ) -> Vec<Finding> {
+        let labeled = Self::label_ids(manifest);
+        let intervals = Lineage::compute_intervals(manifest);
+        Self::detect_l7_with(manifest, &intervals, &labeled)
+    }
+
     /// L8: model input availability vs decision time.
     ///
     /// If an input's interval has a finite upper bound after the decision
     /// instant → `Violation`. If the input interval is missing/unknown →
     /// `Indeterminate`.
-    pub fn detect_l8(
+    fn detect_l8_with(
         manifest: &PipelineManifest,
-        _dataset_store: Option<&DatasetStore>,
+        intervals: &HashMap<String, Interval>,
+        models: &HashMap<&str, &ModelDecl>,
     ) -> Vec<Finding> {
-        let intervals = Lineage::compute_intervals(manifest);
-
         let mut findings = Vec::new();
 
         for decision in &manifest.decisions {
             let decision_time = decision.time.0;
 
             if let Some(model_id) = &decision.model {
-                if let Some(model) = manifest.models.iter().find(|m| m.id == *model_id) {
+                if let Some(model) = models.get(model_id.as_str()).copied() {
                     let mut verdict: Option<Verdict> = None;
                     for input in &model.inputs {
                         match intervals.get(input) {
@@ -535,33 +588,51 @@ impl StructuralDetector {
         findings
     }
 
+    pub fn detect_l8(
+        manifest: &PipelineManifest,
+        _dataset_store: Option<&DatasetStore>,
+    ) -> Vec<Finding> {
+        let intervals = Lineage::compute_intervals(manifest);
+        let models = Self::model_index(manifest);
+        Self::detect_l8_with(manifest, &intervals, &models)
+    }
+
     /// L10: lookup/cache operators.
     ///
     /// Operators consuming more than three distinct inputs are treated as
     /// potential lookup/cache tables:
     /// - `Conditional`/`Fit` kinds with > 3 inputs → `Violation`;
     /// - any other kind with > 3 inputs → `Indeterminate`.
-    pub fn detect_l10(
-        manifest: &PipelineManifest,
-        _dataset_store: Option<&DatasetStore>,
-    ) -> Vec<Finding> {
+    fn detect_l10_with(manifest: &PipelineManifest) -> Vec<Finding> {
         let mut findings = Vec::new();
 
-        for op in &manifest.operators {
-            if op.inputs.len() > 3 {
-                let verdict = match op.kind {
-                    OperatorKind::Conditional | OperatorKind::Fit => Verdict::Violation,
-                    _ => Verdict::Indeterminate,
-                };
-                findings.push(Finding {
-                    class: "L10".to_string(),
-                    verdict,
-                    decision_id: None,
-                });
+        // Emit Violations before Indeterminate findings so the output is
+        // independent of operator declaration order.
+        for verdict in [Verdict::Violation, Verdict::Indeterminate] {
+            for op in &manifest.operators {
+                if op.inputs.len() <= 3 {
+                    continue;
+                }
+                let is_violation = matches!(op.kind, OperatorKind::Conditional | OperatorKind::Fit);
+                let matches_verdict = (verdict == Verdict::Violation) == is_violation;
+                if matches_verdict {
+                    findings.push(Finding {
+                        class: "L10".to_string(),
+                        verdict,
+                        decision_id: None,
+                    });
+                }
             }
         }
 
         findings
+    }
+
+    pub fn detect_l10(
+        manifest: &PipelineManifest,
+        _dataset_store: Option<&DatasetStore>,
+    ) -> Vec<Finding> {
+        Self::detect_l10_with(manifest)
     }
 
     /// Stub for L9 – no specific logic required; returns empty.
@@ -579,15 +650,20 @@ impl StructuralDetector {
         manifest: &PipelineManifest,
         dataset_store: Option<&DatasetStore>,
     ) -> Vec<Finding> {
+        // Precompute shared derived data once for all detectors.
+        let intervals = Lineage::compute_intervals(manifest);
+        let labels = Self::label_ids(manifest);
+        let models = Self::model_index(manifest);
+
         let mut results = Vec::new();
-        results.extend(Self::detect_l1(manifest));
-        results.extend(Self::detect_l2(manifest));
-        results.extend(Self::detect_l3(manifest, dataset_store));
-        results.extend(Self::detect_l5(manifest, dataset_store));
-        results.extend(Self::detect_l6(manifest));
-        results.extend(Self::detect_l7(manifest, dataset_store));
-        results.extend(Self::detect_l8(manifest, dataset_store));
-        results.extend(Self::detect_l10(manifest, dataset_store));
+        results.extend(Self::detect_l1_with(manifest, &intervals));
+        results.extend(Self::detect_l2_with(manifest, &intervals, &models));
+        results.extend(Self::detect_l3_with(manifest, &intervals));
+        results.extend(Self::detect_l5_with(manifest, &models, dataset_store));
+        results.extend(Self::detect_l6_with(manifest, &labels));
+        results.extend(Self::detect_l7_with(manifest, &intervals, &labels));
+        results.extend(Self::detect_l8_with(manifest, &intervals, &models));
+        results.extend(Self::detect_l10_with(manifest));
         if dataset_store.is_some() {
             results.extend(Self::detect_l9(manifest));
         }
@@ -2025,5 +2101,400 @@ mod tests {
         assert!(all
             .iter()
             .any(|f| f.class == "L2" && f.verdict == Verdict::Indeterminate));
+    }
+
+    fn dedup_findings(findings: Vec<Finding>) -> Vec<Finding> {
+        let mut seen: HashSet<(String, Verdict, Option<String>)> = HashSet::new();
+        let mut out = Vec::new();
+        for f in findings {
+            let key = (f.class.clone(), f.verdict, f.decision_id.clone());
+            if seen.insert(key) {
+                out.push(f);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn run_checks_matches_public_detectors_on_rich_manifest() {
+        let json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [
+                { "id": "src_future", "availability": { "earliest": 0, "latest": 200 } },
+                { "id": "src_past", "availability": { "earliest": 0, "latest": 50 } },
+                { "id": "label_src", "role": "label", "availability": { "earliest": 0, "latest": 200 } },
+                { "id": "series", "availability": { "earliest": 0, "latest": 50 } }
+            ],
+            "operators": [
+                { "id": "op_label", "kind": "derive", "inputs": ["label_src"] },
+                { "id": "op_cond", "kind": "conditional", "inputs": ["src_past", "src_future", "label_src", "series"] },
+                { "id": "op_wide", "kind": "derive", "inputs": ["src_past", "src_future", "label_src", "series"] }
+            ],
+            "models": [
+                { "id": "m1", "inputs": ["src_future"], "fit_completion": 50, "deployed": 150 }
+            ],
+            "decisions": [
+                { "id": "dec1", "time": 100, "feature_cutoff": 100, "features": ["src_future", "op_label", "series"], "model": "m1" },
+                { "id": "dec2", "time": 100, "feature_cutoff": 100, "features": ["ghost"] }
+            ],
+            "vintages": [ { "id": "series", "path": "vintages" } ]
+        }"#;
+        let manifest: PipelineManifest = from_str(json).unwrap();
+
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        chain.add(tlb_core::Vintage {
+            release_time: 150,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "late".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+
+        let mut raw = Vec::new();
+        raw.extend(StructuralDetector::detect_l1(&manifest));
+        raw.extend(StructuralDetector::detect_l2(&manifest));
+        raw.extend(StructuralDetector::detect_l3(&manifest, Some(&store)));
+        raw.extend(StructuralDetector::detect_l5(&manifest, Some(&store)));
+        raw.extend(StructuralDetector::detect_l6(&manifest));
+        raw.extend(StructuralDetector::detect_l7(&manifest, Some(&store)));
+        raw.extend(StructuralDetector::detect_l8(&manifest, Some(&store)));
+        raw.extend(StructuralDetector::detect_l10(&manifest, Some(&store)));
+        raw.extend(StructuralDetector::detect_l9(&manifest));
+        let expected = dedup_findings(raw);
+
+        let actual = StructuralDetector::run_checks(&manifest, Some(&store));
+        assert_eq!(actual, expected);
+
+        for class in ["L1", "L2", "L3", "L5", "L6", "L7", "L8", "L10"] {
+            assert!(
+                actual.iter().any(|f| f.class == class),
+                "rich manifest should emit {}, got {:?}",
+                class,
+                actual
+            );
+        }
+    }
+
+    #[test]
+    fn label_ids_propagates_through_long_operator_chain() {
+        let mut manifest = build_manifest(
+            vec![("target", Some(0), Some(50)), ("plain", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![],
+            CmpPolicy::Strict,
+        );
+        manifest.sources[0].role = Some(tlb_manifest::SourceRole::Label);
+        for i in 0..50 {
+            let input = if i == 0 {
+                "target".to_string()
+            } else {
+                format!("op_{}", i - 1)
+            };
+            manifest.operators.push(OperatorDecl {
+                id: format!("op_{}", i),
+                kind: OperatorKind::Derive,
+                inputs: vec![input],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            });
+        }
+        manifest.operators.push(OperatorDecl {
+            id: "op_indep".into(),
+            kind: OperatorKind::Derive,
+            inputs: vec!["plain".into()],
+            max_delay_seconds: 0,
+            closed_at: None,
+            lateness: None,
+            branches: None,
+        });
+        manifest.decisions = vec![
+            DecisionDecl {
+                id: "dec_label".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["op_49".into()],
+                model: None,
+            },
+            DecisionDecl {
+                id: "dec_plain".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["op_indep".into()],
+                model: None,
+            },
+        ];
+
+        let labels = StructuralDetector::label_ids(&manifest);
+        assert_eq!(labels.len(), 51);
+        assert!(labels.contains("target"));
+        assert!(labels.contains("op_49"));
+        assert!(!labels.contains("op_indep"));
+
+        let findings = StructuralDetector::detect_l6(&manifest);
+        assert_eq!(findings.len(), 1, "unexpected findings: {:?}", findings);
+        assert_eq!(findings[0].verdict, Verdict::Violation);
+        assert_eq!(findings[0].decision_id.as_deref(), Some("dec_label"));
+    }
+
+    struct Lcg {
+        state: u64,
+    }
+
+    impl Lcg {
+        fn next(&mut self) -> u64 {
+            self.state = self
+                .state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            self.state >> 33
+        }
+
+        fn range(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+    }
+
+    fn pick_stamp(rng: &mut Lcg) -> i128 {
+        match rng.range(4) {
+            0 => 0,
+            1 => 50,
+            2 => 100,
+            _ => 200,
+        }
+    }
+
+    fn pick_opt_stamp(rng: &mut Lcg) -> Option<Stamp> {
+        match rng.range(4) {
+            0 => None,
+            _ => Some(Stamp::new(pick_stamp(rng))),
+        }
+    }
+
+    fn random_manifest(rng: &mut Lcg) -> PipelineManifest {
+        let n_sources = 2 + rng.range(3) as usize;
+        let mut available: Vec<String> = Vec::new();
+        let mut sources = Vec::new();
+        for i in 0..n_sources {
+            let id = format!("s{}", i);
+            sources.push(tlb_manifest::SourceDecl {
+                id: id.clone(),
+                role: if rng.range(4) == 0 {
+                    Some(tlb_manifest::SourceRole::Label)
+                } else {
+                    None
+                },
+                availability: tlb_manifest::Availability {
+                    earliest: pick_opt_stamp(rng),
+                    latest: pick_opt_stamp(rng),
+                },
+            });
+            available.push(id);
+        }
+
+        let kinds = [
+            OperatorKind::Derive,
+            OperatorKind::Window,
+            OperatorKind::Conditional,
+            OperatorKind::Fit,
+            OperatorKind::Opaque,
+            OperatorKind::Transform,
+        ];
+        let n_ops = rng.range(6) as usize;
+        let mut operators = Vec::new();
+        for i in 0..n_ops {
+            let id = format!("op{}", i);
+            let kind = kinds[rng.range(kinds.len() as u64) as usize];
+            let input_count = if rng.range(3) == 0 {
+                4
+            } else {
+                rng.range(3) as usize
+            };
+            let mut inputs = Vec::new();
+            for _ in 0..input_count {
+                if !available.is_empty() {
+                    let idx = rng.range(available.len() as u64) as usize;
+                    inputs.push(available[idx].clone());
+                }
+            }
+            operators.push(OperatorDecl {
+                id: id.clone(),
+                kind,
+                inputs,
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            });
+            available.push(id);
+        }
+
+        let n_models = rng.range(3) as usize;
+        let mut models = Vec::new();
+        for i in 0..n_models {
+            let input_count = rng.range(3) as usize;
+            let mut inputs = Vec::new();
+            for _ in 0..input_count {
+                if !available.is_empty() {
+                    let idx = rng.range(available.len() as u64) as usize;
+                    inputs.push(available[idx].clone());
+                }
+            }
+            models.push(tlb_manifest::ModelDecl {
+                id: format!("m{}", i),
+                inputs,
+                fit_completion: Stamp::new(pick_stamp(rng)),
+                deployed: match rng.range(3) {
+                    0 => None,
+                    _ => Some(Stamp::new(pick_stamp(rng))),
+                },
+            });
+        }
+
+        let n_decisions = 1 + rng.range(4) as usize;
+        let mut decisions = Vec::new();
+        for i in 0..n_decisions {
+            let feature_count = rng.range(4) as usize;
+            let mut features = Vec::new();
+            for _ in 0..feature_count {
+                if !available.is_empty() {
+                    let idx = rng.range(available.len() as u64) as usize;
+                    features.push(available[idx].clone());
+                }
+            }
+            let model = if !models.is_empty() && rng.range(2) == 0 {
+                let idx = rng.range(models.len() as u64) as usize;
+                Some(models[idx].id.clone())
+            } else if rng.range(10) == 0 {
+                Some("ghost_model".to_string())
+            } else {
+                None
+            };
+            decisions.push(DecisionDecl {
+                id: format!("d{}", i),
+                time: Stamp::new(pick_stamp(rng)),
+                feature_cutoff: match rng.range(2) {
+                    0 => None,
+                    _ => Some(Stamp::new(pick_stamp(rng))),
+                },
+                features,
+                model,
+            });
+        }
+
+        let vintages = if rng.range(2) == 0 {
+            let count = 1 + rng.range(sources.len() as u64) as usize;
+            Some(
+                sources
+                    .iter()
+                    .take(count)
+                    .map(|s| vintage_source(&s.id))
+                    .collect(),
+            )
+        } else {
+            None
+        };
+
+        PipelineManifest {
+            schema_version: 1,
+            task: tlb_manifest::TaskProfile {
+                preset: tlb_manifest::Preset::HistoricalReplay,
+                comparison: if rng.range(2) == 0 {
+                    CmpPolicy::Strict
+                } else {
+                    CmpPolicy::Weak
+                },
+            },
+            sources,
+            operators,
+            models,
+            decisions,
+            vintages,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
+        }
+    }
+
+    #[test]
+    fn stress_run_checks_is_idempotent_unique_and_operator_order_independent() {
+        let mut rng = Lcg {
+            state: 0x5eed_1234_abcd_ef01,
+        };
+        for case in 0..100 {
+            let manifest = random_manifest(&mut rng);
+            let first = StructuralDetector::run_checks(&manifest, None);
+            let second = StructuralDetector::run_checks(&manifest, None);
+            assert_eq!(first, second, "case {} is not idempotent", case);
+
+            let mut keys = HashSet::new();
+            for f in &first {
+                let key = (f.class.clone(), f.verdict, f.decision_id.clone());
+                assert!(
+                    keys.insert(key),
+                    "case {} emitted duplicate finding: {:?}",
+                    case,
+                    f
+                );
+            }
+
+            let mut reversed = manifest.clone();
+            reversed.operators.reverse();
+            let reversed_findings = StructuralDetector::run_checks(&reversed, None);
+            assert_eq!(
+                first, reversed_findings,
+                "case {} depends on operator declaration order",
+                case
+            );
+        }
+    }
+
+    #[test]
+    fn stress_moderate_manifest_completes_with_unique_findings() {
+        let mut manifest = build_manifest(
+            vec![
+                ("s0", Some(0), Some(50)),
+                ("s1", Some(0), Some(50)),
+                ("s2", Some(0), Some(50)),
+                ("s3", Some(0), Some(50)),
+            ],
+            vec![],
+            vec![],
+            vec![],
+            CmpPolicy::Strict,
+        );
+        for i in 0..100 {
+            manifest.operators.push(OperatorDecl {
+                id: format!("op_{:03}", i),
+                kind: OperatorKind::Conditional,
+                inputs: vec!["s0".into(), "s1".into(), "s2".into(), "s3".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            });
+        }
+        for i in 0..200 {
+            manifest.decisions.push(DecisionDecl {
+                id: format!("dec_{:03}", i),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![if i % 2 == 0 { "s0" } else { "ghost" }.to_string()],
+                model: None,
+            });
+        }
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        let mut keys = HashSet::new();
+        for f in &findings {
+            let key = (f.class.clone(), f.verdict, f.decision_id.clone());
+            assert!(keys.insert(key), "duplicate finding: {:?}", f);
+        }
+        assert_eq!(findings.len(), 201, "unexpected findings: {:?}", findings);
     }
 }

@@ -1,6 +1,9 @@
 use serde::{Deserialize, Serialize};
-use tlb_core::{Finding, Verdict};
+use std::collections::BTreeMap;
+use tlb_core::{read_text_limited, write_text_atomic, Finding, Verdict};
 use tlb_manifest::PipelineManifest;
+
+const MAX_PROTOCOL_LOG_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +53,12 @@ impl ProtocolLog {
             }
             let event: ProtocolEvent = serde_json::from_str(trimmed)
                 .map_err(|e| format!("protocol log line {}: {}", idx + 1, e))?;
+            if event.id.trim().is_empty() || event.subject.trim().is_empty() {
+                return Err(format!(
+                    "invalid protocol event at line {}: empty id or subject",
+                    idx + 1
+                ));
+            }
             if !seen_ids.insert(event.id.clone()) {
                 return Err(format!(
                     "duplicate protocol event id '{}' at line {}",
@@ -77,12 +86,12 @@ impl ProtocolLog {
     }
 
     pub fn load(path: &str) -> Result<Self, String> {
-        let content = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+        let content = read_text_limited(path, MAX_PROTOCOL_LOG_BYTES)?;
         Self::from_jsonl(&content)
     }
 
     pub fn save(&self, path: &str) -> Result<(), String> {
-        std::fs::write(path, self.to_jsonl()).map_err(|e| e.to_string())
+        write_text_atomic(path, &self.to_jsonl())
     }
 
     /// Deterministic view of events for one subject, ordered by `at` then id.
@@ -169,12 +178,28 @@ impl ProtocolAuditor {
     ) -> Vec<Finding> {
         let mut findings = Vec::new();
 
+        // Group events by subject once, sorted by `(at, id)` equivalently to
+        // `events_for`, so decisions sharing a model reuse the same slice.
+        let mut groups: BTreeMap<&str, Vec<&ProtocolEvent>> = BTreeMap::new();
+        for event in &log.events {
+            groups
+                .entry(event.subject.as_str())
+                .or_default()
+                .push(event);
+        }
+        for group in groups.values_mut() {
+            group.sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+        }
+
         for decision in &manifest.decisions {
             let decision_time = decision.time.0;
             let mut verdict: Option<Verdict> = None;
 
             if let Some(model_id) = &decision.model {
-                let events = log.events_for(model_id);
+                let events: &[&ProtocolEvent] = groups
+                    .get(model_id.as_str())
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[]);
 
                 if events.is_empty() {
                     if policy.require_events_for_model {
@@ -558,5 +583,141 @@ mod tests {
 
         let policy_json = r#"{"forbid_fit_after_decision":false,"extra":true}"#;
         assert!(serde_json::from_str::<ProtocolPolicy>(policy_json).is_err());
+    }
+
+    #[test]
+    fn jsonl_rejects_empty_id_or_subject() {
+        let empty_id = r#"{"id":"","kind":"model_fit","at":10,"subject":"m1"}"#;
+        let err = ProtocolLog::from_jsonl(empty_id).unwrap_err();
+        assert!(err.contains("line 1"), "unexpected error: {}", err);
+
+        let blank_id = r#"{"id":"   ","kind":"model_fit","at":10,"subject":"m1"}"#;
+        let err = ProtocolLog::from_jsonl(blank_id).unwrap_err();
+        assert!(err.contains("line 1"), "unexpected error: {}", err);
+
+        let empty_subject = concat!(
+            r#"{"id":"e1","kind":"model_fit","at":10,"subject":"m1"}"#,
+            "\n",
+            r#"{"id":"e2","kind":"model_fit","at":20,"subject":""}"#,
+            "\n",
+        );
+        let err = ProtocolLog::from_jsonl(empty_subject).unwrap_err();
+        assert!(err.contains("line 2"), "unexpected error: {}", err);
+
+        let blank_subject = r#"{"id":"e1","kind":"model_fit","at":10,"subject":"  "}"#;
+        let err = ProtocolLog::from_jsonl(blank_subject).unwrap_err();
+        assert!(err.contains("line 1"), "unexpected error: {}", err);
+
+        let valid = concat!(
+            r#"{"id":"e1","kind":"model_fit","at":10,"subject":"m1"}"#,
+            "\n",
+            r#"{"id":"e2","kind":"model_deploy","at":20,"subject":"m1"}"#,
+            "\n",
+        );
+        assert_eq!(ProtocolLog::from_jsonl(valid).unwrap().events.len(), 2);
+    }
+
+    fn multi_subject_manifest() -> PipelineManifest {
+        let mut manifest = manifest_with_model(50, 100);
+        manifest.models.push(ModelDecl {
+            id: "m_late".into(),
+            inputs: vec!["src1".into()],
+            fit_completion: Stamp::new(50),
+            deployed: Some(Stamp::new(150)),
+        });
+        manifest.models.push(ModelDecl {
+            id: "m_unused".into(),
+            inputs: vec!["src1".into()],
+            fit_completion: Stamp::new(50),
+            deployed: Some(Stamp::new(60)),
+        });
+        manifest.decisions = vec![
+            DecisionDecl {
+                id: "dec_ok".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            },
+            DecisionDecl {
+                id: "dec_late".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m_late".into()),
+            },
+            DecisionDecl {
+                id: "dec_missing".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("ghost".into()),
+            },
+        ];
+        manifest
+    }
+
+    #[test]
+    fn audit_groups_by_subject_and_matches_per_decision_verdicts() {
+        let manifest = multi_subject_manifest();
+        let mut log = ProtocolLog::new();
+        log.add(event("f_m1", ProtocolEventKind::ModelFit, 50, "m1"));
+        log.add(event("d_m1", ProtocolEventKind::ModelDeploy, 60, "m1"));
+        log.add(event("f_late", ProtocolEventKind::ModelFit, 50, "m_late"));
+        log.add(event(
+            "d_late",
+            ProtocolEventKind::ModelDeploy,
+            150,
+            "m_late",
+        ));
+        log.add(event("x_unused", ProtocolEventKind::Other, 1, "m_unused"));
+
+        let policy = ProtocolPolicy::default();
+        let findings = ProtocolAuditor::audit(&manifest, &log, &policy);
+        // dec_ok passes (no finding); dec_late violation; dec_missing indeterminate.
+        assert_eq!(findings.len(), 2, "unexpected findings: {:?}", findings);
+        assert!(findings.iter().any(|f| f.class == "L9"
+            && f.verdict == Verdict::Violation
+            && f.decision_id.as_deref() == Some("dec_late")));
+        assert!(findings.iter().any(|f| f.class == "L9"
+            && f.verdict == Verdict::Indeterminate
+            && f.decision_id.as_deref() == Some("dec_missing")));
+
+        // Idempotent and independent of unrelated subjects.
+        assert_eq!(findings, ProtocolAuditor::audit(&manifest, &log, &policy));
+        assert_eq!(findings, ProtocolAuditor::audit(&manifest, &log, &policy));
+    }
+
+    #[test]
+    fn audit_repeated_decisions_sharing_model_stay_stable() {
+        let mut manifest = multi_subject_manifest();
+        manifest.decisions.push(DecisionDecl {
+            id: "dec_late_2".into(),
+            time: Stamp::new(100),
+            feature_cutoff: Some(Stamp::new(100)),
+            features: vec![],
+            model: Some("m_late".into()),
+        });
+        let mut log = ProtocolLog::new();
+        log.add(event("f_late", ProtocolEventKind::ModelFit, 50, "m_late"));
+        log.add(event(
+            "d_late",
+            ProtocolEventKind::ModelDeploy,
+            150,
+            "m_late",
+        ));
+        log.add(event("f_m1", ProtocolEventKind::ModelFit, 50, "m1"));
+        log.add(event("d_m1", ProtocolEventKind::ModelDeploy, 60, "m1"));
+
+        let policy = ProtocolPolicy::default();
+        let findings = ProtocolAuditor::audit(&manifest, &log, &policy);
+        let late: Vec<_> = findings
+            .iter()
+            .filter(|f| f.verdict == Verdict::Violation)
+            .collect();
+        assert_eq!(late.len(), 2, "unexpected findings: {:?}", findings);
+        assert_eq!(late[0].decision_id.as_deref(), Some("dec_late"));
+        assert_eq!(late[1].decision_id.as_deref(), Some("dec_late_2"));
+        assert_eq!(findings, ProtocolAuditor::audit(&manifest, &log, &policy));
     }
 }

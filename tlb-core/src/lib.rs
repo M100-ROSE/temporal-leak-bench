@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::io::Read;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Stamp(pub i128);
@@ -187,6 +189,64 @@ pub struct Finding {
     pub verdict: Verdict,
     #[serde(default)]
     pub decision_id: Option<String>,
+}
+
+/// Lê um arquivo de texto com limite máximo de bytes.
+///
+/// Lê no máximo `max_bytes + 1` bytes para detectar excesso sem carregar o
+/// arquivo inteiro. Retorna `Err` com o caminho em falha de leitura, excesso
+/// de tamanho ou UTF-8 inválido.
+pub fn read_text_limited(path: &str, max_bytes: u64) -> Result<String, String> {
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("failed to read '{}': {}", path, e))?;
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("failed to read '{}': {}", path, e))?;
+    if buf.len() as u64 > max_bytes {
+        return Err(format!(
+            "file '{}' exceeds limit of {} bytes",
+            path, max_bytes
+        ));
+    }
+    String::from_utf8(buf).map_err(|e| format!("file '{}' is not valid UTF-8: {}", path, e))
+}
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Escreve `content` em `path` de forma atômica.
+///
+/// O conteúdo é gravado em um arquivo temporário no mesmo diretório
+/// (`.<file_name>.tmp.<pid>.<counter>`) e então renomeado para `path`,
+/// substituindo um destino existente. Em caso de erro o temporário é removido
+/// best-effort e retorna `Err` contendo o caminho.
+pub fn write_text_atomic(path: &str, content: &str) -> Result<(), String> {
+    let target = std::path::Path::new(path);
+    let dir = match target.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => std::path::Path::new("."),
+    };
+    let file_name = target
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("file");
+    let counter = TEMP_COUNTER.fetch_add(1, AtomicOrdering::Relaxed);
+    let tmp = dir.join(format!(
+        ".{}.tmp.{}.{}",
+        file_name,
+        std::process::id(),
+        counter
+    ));
+
+    if let Err(e) = std::fs::write(&tmp, content) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("failed to write '{}': {}", path, e));
+    }
+    if let Err(e) = std::fs::rename(&tmp, target) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(format!("failed to write '{}': {}", path, e));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -390,5 +450,124 @@ mod tests {
             r#"{"class":"L1","verdict":"Violation","extra":true}"#
         )
         .is_err());
+    }
+
+    fn temp_dir(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("tlb-core-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn read_text_limited_accepts_exact_limit() {
+        let dir = temp_dir("read-exact");
+        let path = dir.join("exact.txt");
+        std::fs::write(&path, "hello").unwrap();
+        let content = read_text_limited(path.to_str().unwrap(), 5).unwrap();
+        assert_eq!(content, "hello");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_limited_rejects_over_limit() {
+        let dir = temp_dir("read-over");
+        let path = dir.join("over.txt");
+        std::fs::write(&path, "hello!").unwrap();
+        let path_str = path.to_str().unwrap();
+        let err = read_text_limited(path_str, 5).unwrap_err();
+        assert!(err.contains(path_str), "unexpected error: {}", err);
+        assert!(err.contains("exceeds limit"), "unexpected error: {}", err);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_limited_rejects_invalid_utf8() {
+        let dir = temp_dir("read-utf8");
+        let path = dir.join("bad.bin");
+        std::fs::write(&path, [0xff, 0xfe, 0xfd]).unwrap();
+        let path_str = path.to_str().unwrap();
+        let err = read_text_limited(path_str, 1024).unwrap_err();
+        assert!(err.contains(path_str), "unexpected error: {}", err);
+        assert!(err.contains("UTF-8"), "unexpected error: {}", err);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_text_limited_reports_missing_file_with_path() {
+        let missing = "/this/path/does/not/exist-tlb-core.txt";
+        let err = read_text_limited(missing, 1024).unwrap_err();
+        assert!(err.contains(missing), "unexpected error: {}", err);
+        assert!(err.contains("failed to read"), "unexpected error: {}", err);
+    }
+
+    fn has_tmp_files(dir: &std::path::Path) -> bool {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_name().to_string_lossy().contains(".tmp."))
+    }
+
+    #[test]
+    fn write_text_atomic_creates_new_file() {
+        let dir = temp_dir("write-new");
+        let path = dir.join("new.txt");
+        let path_str = path.to_str().unwrap();
+        write_text_atomic(path_str, "conteudo").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "conteudo");
+        assert!(!has_tmp_files(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_text_atomic_overwrites_existing() {
+        let dir = temp_dir("write-overwrite");
+        let path = dir.join("existing.txt");
+        std::fs::write(&path, "antigo").unwrap();
+        let path_str = path.to_str().unwrap();
+        write_text_atomic(path_str, "novo").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "novo");
+        assert!(!has_tmp_files(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_text_atomic_errors_on_missing_parent_directory() {
+        let dir = temp_dir("write-missing-parent");
+        let path = dir.join("missing").join("nested").join("file.txt");
+        let path_str = path.to_str().unwrap();
+        let err = write_text_atomic(path_str, "x").unwrap_err();
+        assert!(err.contains(path_str), "unexpected error: {}", err);
+        assert!(!has_tmp_files(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_text_atomic_cleans_up_temp_on_rename_failure() {
+        let dir = temp_dir("write-rename-fail");
+        // Target is an existing directory, so renaming the temp file over it
+        // fails and the temporary file must be removed best-effort.
+        let target = dir.join("target_is_dir");
+        std::fs::create_dir_all(&target).unwrap();
+        let target_str = target.to_str().unwrap();
+        let err = write_text_atomic(target_str, "x").unwrap_err();
+        assert!(err.contains(target_str), "unexpected error: {}", err);
+        assert!(!has_tmp_files(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_text_atomic_repeated_writes_leave_no_temp() {
+        let dir = temp_dir("write-repeat");
+        let path = dir.join("repeat.txt");
+        let path_str = path.to_str().unwrap();
+        for i in 0..5 {
+            let content = format!("v{}", i);
+            write_text_atomic(path_str, &content).unwrap();
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), content);
+        }
+        assert!(!has_tmp_files(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

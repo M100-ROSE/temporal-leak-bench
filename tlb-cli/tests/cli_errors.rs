@@ -333,6 +333,67 @@ fn clean_run_prints_no_finding_lines() {
 }
 
 #[test]
+fn duplicate_flags_fail() {
+    let manifest = fixture("clean_ok.json");
+    let cases: [(&str, Vec<&str>, &str); 3] = [
+        ("dup_out", vec!["--out", "a", "--out", "a"], "--out"),
+        (
+            "dup_vintages",
+            vec!["--vintages", "x", "--vintages", "y"],
+            "--vintages",
+        ),
+        (
+            "dup_protocol_log",
+            vec!["--protocol-log", "a", "--protocol-log", "b"],
+            "--protocol-log",
+        ),
+    ];
+    for (tag, extra, flag) in cases {
+        let out = temp_dir(tag);
+        let out_str = out.to_string_lossy().into_owned();
+        let mut args: Vec<&str> = Vec::new();
+        // Keep report output pointed at the temp dir where possible so no
+        // artifacts are left in the crate directory.
+        if flag == "--out" {
+            args.extend_from_slice(&extra);
+        } else {
+            args.push("--out");
+            args.push(&out_str);
+            args.extend_from_slice(&extra);
+        }
+        let (code, _, stderr) = run_cli(&manifest, &args);
+        assert_eq!(code, 1, "{} stderr: {}", flag, stderr);
+        assert!(
+            stderr.contains("duplicate argument"),
+            "{} stderr: {}",
+            flag,
+            stderr
+        );
+        assert!(
+            !out.join("report.json").exists(),
+            "no report.json should be written for {}",
+            flag
+        );
+        let _ = fs::remove_dir_all(&out);
+    }
+}
+
+#[test]
+fn empty_flag_values_fail() {
+    let manifest = fixture("clean_ok.json");
+    for flag in ["--out", "--vintages", "--protocol-log"] {
+        let (code, _, stderr) = run_cli(&manifest, &[flag, ""]);
+        assert_eq!(code, 1, "flag {} should reject empty value", flag);
+        assert!(
+            stderr.contains("non-empty"),
+            "flag {} stderr: {}",
+            flag,
+            stderr
+        );
+    }
+}
+
+#[test]
 fn l3_positive_saves_markdown_report() {
     let manifest = fixture("l3_positive.json");
     let out = temp_dir("report_md");

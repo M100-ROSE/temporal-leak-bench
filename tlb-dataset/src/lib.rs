@@ -1,7 +1,22 @@
 use std::collections::BTreeMap;
 use std::fs;
 
-use tlb_core::{Vintage, VintageChain};
+use tlb_core::{read_text_limited, write_text_atomic, Vintage, VintageChain};
+
+const MAX_CHAIN_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Valida o id de uma cadeia usado como nome de arquivo `chain_<id>.json`.
+fn validate_chain_id(id: &str) -> Result<(), String> {
+    if id.is_empty()
+        || id.contains('/')
+        || id.contains('\\')
+        || id.contains("..")
+        || id.contains(':')
+    {
+        return Err(format!("unsafe chain id: '{}'", id));
+    }
+    Ok(())
+}
 
 pub struct DatasetStore {
     chains: BTreeMap<String, VintageChain>,
@@ -39,6 +54,8 @@ impl DatasetStore {
     /// - Arquivos `chain_<id>.json` que falham ao ser lidos ou que contêm JSON
     ///   inválido retornam `Err(String)` com o nome do arquivo e o erro; falhas
     ///   não são silenciadas.
+    /// - Ids extraídos inválidos (vazio, `..`, separadores) retornam `Err`
+    ///   citando o arquivo.
     pub fn load_from_dir(dir: &str) -> Result<Self, String> {
         let mut store = DatasetStore::new();
         let entries = match fs::read_dir(dir) {
@@ -67,7 +84,10 @@ impl DatasetStore {
                 Some(id) => id.to_string(),
                 None => continue,
             };
-            let content = fs::read_to_string(&path)
+            validate_chain_id(&id)
+                .map_err(|e| format!("invalid vintage chain file '{}': {}", file_name, e))?;
+            let path_str = path.to_string_lossy();
+            let content = read_text_limited(&path_str, MAX_CHAIN_BYTES)
                 .map_err(|e| format!("failed to read vintage chain '{}': {}", file_name, e))?;
             let vintages: Vec<Vintage> = serde_json::from_str(&content)
                 .map_err(|e| format!("failed to parse vintage chain '{}': {}", file_name, e))?;
@@ -77,28 +97,17 @@ impl DatasetStore {
         Ok(store)
     }
 
-    fn validate_source_id(source_id: &str) -> Result<(), String> {
-        if source_id.is_empty()
-            || source_id.contains('/')
-            || source_id.contains('\\')
-            || source_id.contains("..")
-            || source_id.contains(':')
-        {
-            return Err(format!("unsafe source id: '{}'", source_id));
-        }
-        Ok(())
-    }
-
     pub fn save_to_dir(&self, dir: &str) -> Result<(), String> {
         for source_id in self.chains.keys() {
-            Self::validate_source_id(source_id)?;
+            validate_chain_id(source_id)?;
         }
         fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         for (source_id, chain) in &self.chains {
             let path = format!("{}/chain_{}.json", dir, source_id);
             let json =
                 serde_json::to_string_pretty(chain.revisions()).map_err(|e| e.to_string())?;
-            fs::write(&path, json).map_err(|e| e.to_string())?;
+            write_text_atomic(&path, &json)
+                .map_err(|e| format!("failed to write vintage chain '{}': {}", path, e))?;
         }
         Ok(())
     }
@@ -357,5 +366,34 @@ mod tests {
         assert!(loaded.get_chain("nope").is_none());
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn load_from_dir_rejects_invalid_chain_ids_in_file_names() {
+        for (bad_file, expected_fragment) in [
+            ("chain_.json", "chain_.json"),
+            ("chain_...json", "chain_...json"),
+        ] {
+            let dir = std::env::temp_dir().join(format!(
+                "tlb-dataset-badid-{}-{}",
+                std::process::id(),
+                bad_file.replace('.', "")
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            fs::write(dir.join(bad_file), "[]").unwrap();
+
+            let err = DatasetStore::load_from_dir(dir.to_str().unwrap())
+                .err()
+                .expect("invalid chain id in file name must be rejected");
+            assert!(
+                err.contains(expected_fragment),
+                "error should cite file {}, got: {}",
+                bad_file,
+                err
+            );
+
+            let _ = fs::remove_dir_all(&dir);
+        }
     }
 }

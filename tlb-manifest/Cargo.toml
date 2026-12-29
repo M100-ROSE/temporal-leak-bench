@@ -9,3 +9,5 @@ tlb-core = { path = "../tlb-core" }
 
 [dev-dependencies]
 serde_json = "1"
+[lints]
+workspace = true

@@ -16,10 +16,17 @@ impl Assurance {
         }
     }
 
+    /// Retorna a porcentagem (0–100) de decisões do manifesto que têm pelo
+    /// menos um finding dos detectores (cobertura de detecção). Retorna `0.0`
+    /// quando não há decisões.
     pub fn compute_coverage(manifest: &PipelineManifest) -> f64 {
         Self::compute_coverage_with_store(manifest, None)
     }
 
+    /// Igual a [`Assurance::compute_coverage`], usando o `dataset_store` para
+    /// resolver os detectores que dependem de cadeias de vintages (ex.: L5).
+    /// Retorna a porcentagem (0–100) de decisões com pelo menos um finding
+    /// (cobertura de detecção), ou `0.0` quando não há decisões.
     pub fn compute_coverage_with_store(
         manifest: &PipelineManifest,
         dataset_store: Option<&tlb_dataset::DatasetStore>,
@@ -223,6 +230,26 @@ mod tests {
             decision("dec2", 100, &[]),
         ];
         assert_eq!(Assurance::compute_coverage(&manifest), 50.0);
+    }
+
+    #[test]
+    fn coverage_boundary_two_of_three_decisions() {
+        let mut manifest = base_manifest();
+        manifest.sources = vec![
+            source("future", Some(0), Some(200)),
+            source("past", Some(0), Some(50)),
+        ];
+        manifest.decisions = vec![
+            decision("dec1", 100, &["future"]),
+            decision("dec2", 100, &["future"]),
+            decision("dec3", 100, &["past"]),
+        ];
+        let v = Assurance::compute_coverage(&manifest);
+        assert!(
+            (v - (2.0 / 3.0) * 100.0).abs() < 1e-9,
+            "expected 66.666..., got {}",
+            v
+        );
     }
 
     #[test]

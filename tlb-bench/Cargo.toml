@@ -2,3 +2,10 @@
 name = "tlb-bench"
 version = "0.1.0"
 edition = "2021"
+
+[dependencies]
+tlb-detect = { path = "../tlb-detect" }
+tlb-refpipes = { path = "../tlb-refpipes" }
+
+[lints]
+workspace = true
