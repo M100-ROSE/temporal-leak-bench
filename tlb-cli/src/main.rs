@@ -34,6 +34,11 @@ fn main() {
         process::exit(1);
     }
 
+    if manifest.decisions.is_empty() {
+        eprintln!("Error: manifest has no decisions");
+        process::exit(1);
+    }
+
     let findings = tlb_detect::StructuralDetector::run_checks(&manifest);
     let has_breach = findings.iter().any(|f| f.verdict == "Breached");
 

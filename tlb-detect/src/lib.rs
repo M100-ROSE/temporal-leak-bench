@@ -1,9 +1,80 @@
+use std::collections::{HashMap, HashSet};
 use tlb_core::{Finding, Interval, Ext};
 use tlb_lineage::Lineage;
-use tlb_manifest::{PipelineManifest, SourceRole};
-use std::collections::HashSet;
+use tlb_manifest::{PipelineManifest, SourceRole, CmpPolicy};
 
 pub struct StructuralDetector;
+
+/// Returns true iff the dependency `dep` is fully available before `limit`.
+/// For features, checks `interval.hi` against `limit` (strict: hi < limit,
+/// weak: hi <= limit). For model inputs, checks `interval.lo` <= `limit`.
+/// Missing or unknown intervals yield false; non-Derive operator entries
+/// are not present in the interval map and therefore yield false.
+fn verify_dependency(intervals: &HashMap<String, Interval>, dep: &str, limit: i128, policy: CmpPolicy) -> bool {
+    match intervals.get(dep) {
+        Some(Interval::Closed { lo: _, hi }) => match *hi {
+            Ext::Finite(t) => {
+                let latest = t.0;
+                match policy {
+                    CmpPolicy::Strict => latest < limit,
+                    CmpPolicy::Weak => latest <= limit,
+                }
+            }
+            Ext::PosInf | Ext::NegInf => false,
+        },
+        Some(_) | None => false,
+    }
+}
+
+/// Feature availability check: the feature's interval.hi must be strictly
+/// before `decision_time` under the comparison policy.
+fn verify_feature(intervals: &HashMap<String, Interval>, feature: &str, decision_time: i128, policy: CmpPolicy) -> bool {
+    verify_dependency(intervals, feature, decision_time, policy)
+}
+
+/// Model input check: the input's interval.lo must be <= `fit_completion`
+/// (data existed by fit time).
+fn verify_model_input(intervals: &HashMap<String, Interval>, input: &str, fit_completion: i128, policy: CmpPolicy) -> bool {
+    let _ = policy; // policy is intentionally unused for input availability
+    match intervals.get(input) {
+        Some(Interval::Closed { lo, .. }) => match *lo {
+            Ext::Finite(t) => t.0 <= fit_completion,
+            Ext::NegInf => true,
+            Ext::PosInf => false,
+        },
+        Some(_) | None => false,
+    }
+}
+
+/// Decision-time check for a model: fit_completion must not be after
+/// decision_time, deployed must exist and not be after decision_time, and
+/// deployed must not be before fit_completion.
+fn verify_decision_time(fit_completion: i128, deployed: Option<i128>, decision_time: i128, policy: CmpPolicy) -> bool {
+    // fit_completion vs decision_time
+    let fit_ok = match policy {
+        CmpPolicy::Strict => fit_completion < decision_time,
+        CmpPolicy::Weak => fit_completion <= decision_time,
+    };
+    if !fit_ok {
+        return false;
+    }
+    // deployed checks
+    match deployed {
+        None => false,
+        Some(d) => {
+            // deployed must not be after decision_time
+            let dep_ok = match policy {
+                CmpPolicy::Strict => d < decision_time,
+                CmpPolicy::Weak => d <= decision_time,
+            };
+            if !dep_ok {
+                return false;
+            }
+            // deployed must not be before fit_completion
+            d >= fit_completion
+        }
+    }
+}
 
 impl StructuralDetector {
     pub fn new() -> Self { Self }
@@ -18,35 +89,29 @@ impl StructuralDetector {
         for decision in &manifest.decisions {
             let decision_time = decision.time.0 as i128;
             let cutoff = decision.feature_cutoff.map(|c| c.0);
+            let policy = manifest.task.comparison;
 
             for feature in &decision.features {
                 let mut leak = false;
 
-                match intervals.get(feature) {
-                    Some(Interval::Closed { lo: _, hi }) => match *hi {
-                        Ext::Finite(t) => {
-                            let latest = t.0;
-                            match manifest.task.comparison {
-                                tlb_manifest::CmpPolicy::Strict => {
-                                    if latest >= decision_time {
+                if !verify_feature(&intervals, feature, decision_time, policy) {
+                    leak = true;
+                }
+
+                if !leak {
+                    if let Some(cutoff_val) = cutoff {
+                        match intervals.get(feature) {
+                            Some(Interval::Closed { lo: _, hi }) => match *hi {
+                                Ext::Finite(t) => {
+                                    if t.0 > cutoff_val {
                                         leak = true;
                                     }
                                 }
-                                tlb_manifest::CmpPolicy::Weak => {
-                                    if latest > decision_time {
-                                        leak = true;
-                                    }
-                                }
-                            }
-                            if let Some(cutoff_val) = cutoff {
-                                if latest > cutoff_val {
-                                    leak = true;
-                                }
-                            }
+                                _ => {}
+                            },
+                            _ => {}
                         }
-                        Ext::PosInf | Ext::NegInf => leak = true,
-                    },
-                    Some(_) | None => leak = true,
+                    }
                 }
 
                 if leak {
@@ -63,8 +128,9 @@ impl StructuralDetector {
         findings
     }
 
-    /// L2: model fit_completion must not be after the decision instant, and
-    /// deployed must exist and not be after the decision instant.
+    /// L2: model inputs must have existed by fit time, fit_completion must not
+    /// be after the decision instant, and deployed must exist and not be after
+    /// the decision instant.
     pub fn detect_l2(manifest: &PipelineManifest) -> Vec<Finding> {
         let intervals = Lineage::compute_intervals(manifest);
         let mut findings = Vec::new();
@@ -74,60 +140,28 @@ impl StructuralDetector {
 
             if let Some(model_id) = &decision.model {
                 if let Some(model) = manifest.models.iter().find(|m| m.id == *model_id) {
-                    // Check that model's inputs' latest <= decision_time
-                    // (inputs may be operators, use computed intervals)
+                    let fit = model.fit_completion.0 as i128;
+                    let deployed = model.deployed.map(|d| d.0 as i128);
+                    let policy = manifest.task.comparison;
+
+                    // Check each model input: data must have existed by fit time
                     for input in &model.inputs {
-                        if let Some(interval) = intervals.get(input) {
-                            if let Interval::Closed { lo: _, hi } = interval {
-                                if let Ext::Finite(t) = *hi {
-                                    let val = t.0;
-                                    if val > decision_time {
-                                        findings.push(Finding {
-                                            class: "L2".to_string(),
-                                            verdict: "Breached".to_string(),
-                                            decision_id: Some(decision.id.clone()),
-                                        });
-                                    }
-                                }
-                            }
+                        if !verify_model_input(&intervals, input, fit, policy) {
+                            findings.push(Finding {
+                                class: "L2".to_string(),
+                                verdict: "Breached".to_string(),
+                                decision_id: Some(decision.id.clone()),
+                            });
                         }
                     }
 
-                    // fit_completion cannot be after decision time
-                    // strict: fit_completion >= decision_time -> leak
-                    // weak: fit_completion > decision_time -> leak
-                    if model.fit_completion.0 >= decision_time {
+                    // fit_completion / deployed checks against decision time
+                    if !verify_decision_time(fit, deployed, decision_time, policy) {
                         findings.push(Finding {
                             class: "L2".to_string(),
                             verdict: "Breached".to_string(),
                             decision_id: Some(decision.id.clone()),
                         });
-                    }
-
-                    // deployed must exist and not be after decision
-                    match model.deployed {
-                        Some(d) if d.0 > decision_time => {
-                            findings.push(Finding {
-                                class: "L2".to_string(),
-                                verdict: "Breached".to_string(),
-                                decision_id: Some(decision.id.clone()),
-                            });
-                        }
-                        Some(d) if d.0 < model.fit_completion.0 => {
-                            findings.push(Finding {
-                                class: "L2".to_string(),
-                                verdict: "Breached".to_string(),
-                                decision_id: Some(decision.id.clone()),
-                            });
-                        }
-                        None => {
-                            findings.push(Finding {
-                                class: "L2".to_string(),
-                                verdict: "Breached".to_string(),
-                                decision_id: Some(decision.id.clone()),
-                            });
-                        }
-                        _ => {}
                     }
                 }
             }
