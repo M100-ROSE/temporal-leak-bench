@@ -72,3 +72,28 @@ pub struct Finding {
     #[serde(default)]
     pub decision_id: Option<String>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn closed_interval_accepts_equal_bounds() {
+        let t = Stamp::new(5);
+        let iv = Interval::closed(Ext::Finite(t), Ext::Finite(t));
+        assert!(matches!(iv, Interval::Closed { .. }));
+    }
+
+    #[test]
+    fn point_interval() {
+        let iv = Interval::point(Stamp::new(10));
+        assert_eq!(iv.lo(), Ext::Finite(Stamp::new(10)));
+        assert_eq!(iv.hi(), Ext::Finite(Stamp::new(10)));
+    }
+
+    #[test]
+    fn ext_order() {
+        assert_eq!(Ext::NegInf.cmp(&Ext::Finite(Stamp::new(0))), std::cmp::Ordering::Less);
+        assert_eq!(Ext::Finite(Stamp::new(1)).cmp(&Ext::PosInf), std::cmp::Ordering::Less);
+    }
+}

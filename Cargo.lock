@@ -159,6 +159,7 @@ dependencies = [
 name = "tlb-contract"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "tlb-core",
  "tlb-lineage",
  "tlb-manifest",

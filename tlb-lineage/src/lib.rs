@@ -92,7 +92,8 @@ impl Lineage {
                             if t.0 as i128 > decision_time {
                                 findings.push(Finding {
                                     class: "L1".to_string(),
-                                    verdict: "Future data used".to_string(),
+                                    verdict: "Breached".to_string(),
+                                    decision_id: Some(decision.id.clone()),
                                 });
                             }
                         }
@@ -110,10 +111,11 @@ impl Lineage {
         for decision in &manifest.decisions {
             if let Some(model_id) = &decision.model {
                 if let Some(model) = manifest.models.iter().find(|m| m.id == *model_id) {
-                    if model.fit_completion.0 as i128 > decision.time.0 as i128 {
+                    if model.fit_completion.0 > decision.time.0 {
                         findings.push(Finding {
                             class: "L2".to_string(),
-                            verdict: "Model fitted after decision".to_string(),
+                            verdict: "Breached".to_string(),
+                            decision_id: Some(decision.id.clone()),
                         });
                     }
                 }
@@ -130,7 +132,8 @@ impl Lineage {
             if decision.features.iter().any(|f| f == "label") {
                 findings.push(Finding {
                     class: "L6".to_string(),
-                    verdict: "Label leakage detected".to_string(),
+                    verdict: "Breached".to_string(),
+                    decision_id: Some(decision.id.clone()),
                 });
             }
         }
