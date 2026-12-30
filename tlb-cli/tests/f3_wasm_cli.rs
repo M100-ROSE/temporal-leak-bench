@@ -96,10 +96,21 @@ fn report_findings(out_dir: &Path) -> Vec<serde_json::Value> {
     report["findings"].as_array().cloned().unwrap_or_default()
 }
 
+fn fixtures_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("fixtures")
+        .join("refpipes")
+}
+
+fn has_wasm_finding_for(findings: &[serde_json::Value], decision_id: &str) -> bool {
+    findings.iter().any(|f| {
+        f["class"] == "WASM" && f["verdict"] == "Violation" && f["decision_id"] == decision_id
+    })
+}
+
 fn has_wasm_finding(findings: &[serde_json::Value]) -> bool {
-    findings
-        .iter()
-        .any(|f| f["class"] == "WASM" && f["verdict"] == "Violation" && f["decision_id"] == "d1")
+    has_wasm_finding_for(findings, "d1")
 }
 
 #[test]
@@ -275,4 +286,84 @@ fn invalid_wasm_flags_exit_1() {
             args
         );
     }
+}
+
+#[test]
+fn real_fixture_clean_manifest_read_source0_passes() {
+    let dir = TempDir::new("fixture_pass");
+    let manifest = fixtures_dir().join("clean_ok.json");
+    let wasm = fixtures_dir().join("wasm_read_source0.wat");
+    let out = dir.out_dir();
+
+    let output = run_cli(&audit_args(
+        manifest.to_str().unwrap(),
+        out.to_str().unwrap(),
+        &["--wasm", wasm.to_str().unwrap()],
+    ));
+
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let findings = report_findings(&out);
+    assert!(
+        !findings.iter().any(|f| f["class"] == "WASM"),
+        "unexpected WASM finding: {:?}",
+        findings
+    );
+}
+
+#[test]
+fn real_fixture_future_manifest_ignore_refusal_reports_dec1() {
+    let dir = TempDir::new("fixture_leak");
+    let manifest = fixtures_dir().join("l1_future.json");
+    let wasm = fixtures_dir().join("wasm_ignore_refusal.wat");
+    let out = dir.out_dir();
+
+    let output = run_cli(&audit_args(
+        manifest.to_str().unwrap(),
+        out.to_str().unwrap(),
+        &["--wasm", wasm.to_str().unwrap()],
+    ));
+
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let findings = report_findings(&out);
+    assert!(
+        has_wasm_finding_for(&findings, "dec1"),
+        "expected WASM Violation for dec1, got: {:?}",
+        findings
+    );
+}
+
+#[test]
+fn invalid_wasm_file_fails_with_exit_1_without_report() {
+    let dir = TempDir::new("invalid_wasm");
+    let manifest = dir.file("manifest.json", PASS_MANIFEST);
+    let wasm = dir.file("broken.wat", "not wasm");
+    let out = dir.out_dir();
+
+    let output = run_cli(&audit_args(
+        manifest.to_str().unwrap(),
+        out.to_str().unwrap(),
+        &["--wasm", wasm.to_str().unwrap()],
+    ));
+
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("Sandbox error"),
+        "stderr should mention Sandbox error, got: {}",
+        stderr
+    );
+    assert!(
+        !out.join("report.json").exists(),
+        "report.json must not be generated on sandbox error"
+    );
 }

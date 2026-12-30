@@ -116,9 +116,18 @@ tipo não-função, assinatura errada de `read`, mais de uma importação, expor
 ausente, loop infinito ou qualquer erro de carga/execução do módulo viram erro
 `SandboxError` e saída 1, sem gerar relatório.
 
-Cada decisão roda em um `Store`/instância novos, então estado global do módulo
-não sobrevive entre decisões. Os limites são `FUEL_LIMIT` (1_000_000 unidades
-de fuel) e `MEMORY_LIMIT_BYTES` (16 MiB de memória linear).
+Cada decisão roda em um `Store`/instância novos, então estado global e memória
+linear do módulo não sobrevivem entre decisões. Os limites, aplicados via
+`StoreLimitsBuilder`, são: `FUEL_LIMIT` (1_000_000 unidades de fuel),
+`MEMORY_LIMIT_BYTES` (16 MiB de memória linear), `TABLE_ELEMENT_LIMIT`
+(10_000 elementos por tabela), `MEMORY_COUNT_LIMIT` (4 memórias),
+`TABLE_COUNT_LIMIT` (4 tabelas) e `INSTANCE_COUNT_LIMIT` (4 instâncias por
+store). `memory.grow`/`table.grow` acima do limite retornam `-1` (sem trap);
+memória ou tabela inicial acima do limite falha na instanciação (saída 1).
+Antes de executar qualquer decisão, a função exportada é validada (precisa
+existir, ser função, sem parâmetros e retornar nada ou `i32`), de modo que um
+manifesto com 0 decisões e export ausente/inválido também falha fechado com
+erro `Execution`.
 
 API pública resumida: `Sandbox::new`, `Sandbox::load_module`,
 `Sandbox::audit_manifest`, `Sandbox::audit_manifest_with_function`,
@@ -165,7 +174,8 @@ tlb-cli --version
 Exemplos:
 
 ```powershell
-tlb-cli audit fixtures/refpipes/clean_ok.json --wasm decide.wat
+tlb-cli audit fixtures/refpipes/clean_ok.json --wasm fixtures/refpipes/wasm_read_source0.wat --out out
+tlb-cli audit fixtures/refpipes/l1_future.json --wasm fixtures/refpipes/wasm_ignore_refusal.wat --out out
 tlb-cli audit manifest.json --wasm policy.wat --wasm-function run --out out
 ```
 
@@ -232,6 +242,10 @@ Localizadas em `fixtures/refpipes/`:
   `protocol_l9_clean.jsonl`, `protocol_l9_positive.jsonl`,
   `protocol_l9_ambiguous.jsonl` — L9 (usar `--protocol-log`).
 - `l10_clean.json`, `l10_positive.json`, `l10_ambiguous.json` — L10.
+- `wasm_read_source0.wat` — módulo WASM que chama `read(0)` e devolve o
+  resultado (PASS com `clean_ok.json`).
+- `wasm_ignore_refusal.wat` — módulo WASM que ignora a recusa de `read(0)` e
+  devolve `7` (saída 2 com `l1_future.json`, finding `WASM` para `dec1`).
 
 ## Execução de testes
 
@@ -239,11 +253,11 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (256 testes): 55 em `tlb-detect`, 24 em `tlb-sandbox`, 21 em
+Suíte atual (271 testes): 55 em `tlb-detect`, 36 em `tlb-sandbox`, 21 em
 `tlb-lineage`, 14 em `tlb-assurance`, 22 em `tlb-protocol`, 11 em
 `tlb-dataset`, 22 em `tlb-core`, 10 em `tlb-contract`, 9 em `tlb-manifest`,
 10 em `tlb-report`, 8 em `tlb-refpipes`, 3 em `tlb-adversarial`, 7 em
 `tlb-bench`, 3 de lib em `tlb-cli`, 18 de CLI em
 `tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs`, 6 em
-`tlb-cli/tests/f2_flags.rs`, 1 em `tlb-cli/tests/f3_bug_null_model.rs` e 7 em
+`tlb-cli/tests/f2_flags.rs`, 1 em `tlb-cli/tests/f3_bug_null_model.rs` e 10 em
 `tlb-cli/tests/f3_wasm_cli.rs`.

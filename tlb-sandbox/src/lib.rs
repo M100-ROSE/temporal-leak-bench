@@ -20,6 +20,18 @@ pub const FUEL_LIMIT: u64 = 1_000_000;
 /// Maximum linear memory (in bytes) a module instance may request or grow to.
 pub const MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
 
+/// Maximum number of elements a module instance's tables may hold or grow to.
+pub const TABLE_ELEMENT_LIMIT: usize = 10_000;
+
+/// Maximum number of linear memories a module instance may define.
+pub const MEMORY_COUNT_LIMIT: usize = 4;
+
+/// Maximum number of tables a module instance may define.
+pub const TABLE_COUNT_LIMIT: usize = 4;
+
+/// Maximum number of module instances that may exist in a single store.
+pub const INSTANCE_COUNT_LIMIT: usize = 4;
+
 /// Error raised while loading or executing a sandboxed module.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SandboxError {
@@ -174,6 +186,9 @@ impl SandboxModule {
         function: &str,
     ) -> Result<SandboxReport, SandboxError> {
         let compiled = &self.inner;
+        // Validate the exported entry point before running any decision so a
+        // manifest with zero decisions still fails closed on a bad module.
+        validate_entry_point(&compiled.module, function)?;
         // Compute lineage intervals once for the whole manifest.
         let intervals = Arc::new(Lineage::compute_intervals(manifest));
         let source_ids: Vec<String> = manifest.sources.iter().map(|s| s.id.clone()).collect();
@@ -217,6 +232,10 @@ fn execute_decision(
     // Fresh store/instance per decision: no global state survives across decisions.
     let limits = StoreLimitsBuilder::new()
         .memory_size(MEMORY_LIMIT_BYTES)
+        .table_elements(TABLE_ELEMENT_LIMIT)
+        .tables(TABLE_COUNT_LIMIT)
+        .memories(MEMORY_COUNT_LIMIT)
+        .instances(INSTANCE_COUNT_LIMIT)
         .build();
     let state = HostState {
         sources: source_ids.to_vec(),
@@ -249,18 +268,9 @@ fn execute_decision(
     let func = instance.get_func(&mut store, function).ok_or_else(|| {
         SandboxError::Execution(format!("exported function '{}' not found", function))
     })?;
-    let ty = func.ty(&store);
-    let params: Vec<ValType> = ty.params().collect();
-    let results: Vec<ValType> = ty.results().collect();
-    if !params.is_empty() || results.len() > 1 || results.iter().any(|t| !matches!(t, ValType::I32))
-    {
-        return Err(SandboxError::Execution(format!(
-            "exported function '{}' must take no parameters and return nothing or i32",
-            function
-        )));
-    }
+    let result_count = func.ty(&store).results().len();
 
-    let value = if results.is_empty() {
+    let value = if result_count == 0 {
         func.call(&mut store, &[], &mut []).map_err(|e| {
             SandboxError::Execution(format!(
                 "execution of '{function}' failed for decision '{}': {e}",
@@ -292,6 +302,33 @@ fn execute_decision(
         value,
         accesses,
     })
+}
+
+fn validate_entry_point(module: &Module, function: &str) -> Result<(), SandboxError> {
+    match module.get_export(function) {
+        None => Err(SandboxError::Execution(format!(
+            "exported function '{}' not found",
+            function
+        ))),
+        Some(ExternType::Func(func_ty)) => {
+            let params: Vec<ValType> = func_ty.params().collect();
+            let results: Vec<ValType> = func_ty.results().collect();
+            if !params.is_empty()
+                || results.len() > 1
+                || results.iter().any(|t| !matches!(t, ValType::I32))
+            {
+                return Err(SandboxError::Execution(format!(
+                    "exported function '{}' must take no parameters and return nothing or i32",
+                    function
+                )));
+            }
+            Ok(())
+        }
+        Some(other) => Err(SandboxError::Execution(format!(
+            "exported symbol '{}' is not a function (found {:?})",
+            function, other
+        ))),
+    }
 }
 
 fn validate_imports(module: &Module) -> Result<Option<String>, SandboxError> {
@@ -862,5 +899,255 @@ mod tests {
             .expect("custom function should run");
         assert_eq!(report.decisions[0].value, 1);
         assert_eq!(report.exit_code(), 0);
+    }
+
+    #[test]
+    fn refusal_return_value_is_zero_and_module_can_branch_on_it() {
+        let sandbox = Sandbox::new();
+        let manifest =
+            single_source_manifest(Some(0), Some(200), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (import "env" "read" (func $read (param i32) (result i32)))
+            (func (export "decide") (result i32)
+                (if (result i32)
+                    (i32.eq (call $read (i32.const 0)) (i32.const 0))
+                    (then (i32.const 42))
+                    (else (i32.const 1)))))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.value, 42);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
+        assert_eq!(report.exit_code(), 2);
+        assert!(report.has_leaks());
+    }
+
+    #[test]
+    fn repeated_reads_are_recorded_in_order() {
+        let sandbox = Sandbox::new();
+        let manifest = make_manifest(
+            vec![("src1", Some(0), Some(50)), ("src2", Some(0), Some(200))],
+            vec![("dec1", 100, Some(100), vec!["src1"])],
+            CmpPolicy::Strict,
+        );
+        let wasm = r#"(module
+            (import "env" "read" (func $read (param i32) (result i32)))
+            (func (export "decide") (result i32)
+                (drop (call $read (i32.const 1)))
+                (drop (call $read (i32.const 0)))
+                (drop (call $read (i32.const 0)))
+                (i32.const 0)))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.accesses.len(), 3);
+        let indexes: Vec<i32> = outcome.accesses.iter().map(|a| a.index).collect();
+        assert_eq!(indexes, vec![1, 0, 0]);
+        assert_ne!(outcome.accesses[0].status, AccessStatus::Allowed);
+        assert_eq!(outcome.accesses[1].status, AccessStatus::Allowed);
+        assert_eq!(outcome.accesses[2].status, AccessStatus::Allowed);
+        assert_eq!(report.total_accesses(), 3);
+        assert_eq!(report.exit_code(), 2);
+    }
+
+    #[test]
+    fn start_function_reads_are_recorded_as_leak() {
+        let sandbox = Sandbox::new();
+        let manifest =
+            single_source_manifest(Some(0), Some(200), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (import "env" "read" (func $read (param i32) (result i32)))
+            (start $s)
+            (func $s (drop (call $read (i32.const 0))))
+            (func (export "decide") (result i32) (i32.const 0)))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        let outcome = &report.decisions[0];
+        assert_eq!(report.exit_code(), 2);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
+        assert_eq!(outcome.accesses[0].source_id.as_deref(), Some("src1"));
+    }
+
+    #[test]
+    fn memory_state_does_not_survive_between_decisions() {
+        let sandbox = Sandbox::new();
+        let manifest = make_manifest(
+            vec![("src1", Some(0), Some(50))],
+            vec![
+                ("d1", 100, Some(100), vec!["src1"]),
+                ("d2", 100, Some(100), vec!["src1"]),
+            ],
+            CmpPolicy::Strict,
+        );
+        let wasm = r#"(module
+            (memory 1)
+            (func (export "decide") (result i32)
+                (i32.store (i32.const 0)
+                    (i32.add (i32.load (i32.const 0)) (i32.const 1)))
+                (i32.load (i32.const 0))))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.decisions.len(), 2);
+        assert_eq!(report.decisions[0].value, 1);
+        assert_eq!(report.decisions[1].value, 1);
+        assert!(report.decisions[0].accesses.is_empty());
+        assert!(report.decisions[1].accesses.is_empty());
+        assert_eq!(report.exit_code(), 0);
+    }
+
+    #[test]
+    fn all_decisions_are_audited_and_access_logs_are_isolated_after_a_leak() {
+        let sandbox = Sandbox::new();
+        let manifest = make_manifest(
+            vec![("src1", Some(0), Some(200))],
+            vec![
+                ("d1", 100, Some(100), vec!["src1"]),
+                ("d2", 100, Some(100), vec!["src1"]),
+            ],
+            CmpPolicy::Strict,
+        );
+        let report = sandbox
+            .audit_manifest(&manifest, read_index_wasm(0))
+            .expect("module should run");
+        assert_eq!(report.decisions.len(), 2);
+        for outcome in &report.decisions {
+            assert_eq!(outcome.accesses.len(), 1);
+            assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
+        }
+        assert_eq!(report.decisions[0].decision_id, "d1");
+        assert_eq!(report.decisions[1].decision_id, "d2");
+        assert_eq!(report.total_accesses(), 2);
+        assert_eq!(report.exit_code(), 2);
+    }
+
+    #[test]
+    fn source_indices_follow_manifest_order_not_sorted_ids() {
+        let sandbox = Sandbox::new();
+        let manifest = make_manifest(
+            vec![("zeta", Some(0), Some(50)), ("alpha", Some(0), Some(50))],
+            vec![("dec1", 100, Some(100), vec!["zeta", "alpha"])],
+            CmpPolicy::Strict,
+        );
+        let report = sandbox
+            .audit_manifest(&manifest, read_index_wasm(0))
+            .expect("module should run");
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.value, 1);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].source_id.as_deref(), Some("zeta"));
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Allowed);
+        assert_eq!(report.exit_code(), 0);
+    }
+
+    #[test]
+    fn invalid_wasm_bytes_fail_at_load() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+
+        let err = sandbox
+            .load_module(b"not valid wasm")
+            .expect_err("invalid bytes must fail");
+        assert!(matches!(err, SandboxError::Load(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+
+        let err = sandbox
+            .audit_manifest(&manifest, b"not valid wasm")
+            .expect_err("invalid bytes must fail");
+        assert!(matches!(err, SandboxError::Load(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn initial_memory_above_limit_fails_instantiation() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        // 300 pages = 19.2 MiB > 16 MiB limit.
+        let wasm = r#"(module
+            (memory 300)
+            (func (export "decide") (result i32) (i32.const 0)))"#;
+        let err = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect_err("initial memory above limit must fail");
+        assert!(matches!(err, SandboxError::Execution(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn initial_table_above_limit_fails_instantiation() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (table 20000 funcref)
+            (func (export "decide") (result i32) (i32.const 0)))"#;
+        let err = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect_err("initial table above limit must fail");
+        assert!(matches!(err, SandboxError::Execution(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn entry_point_must_be_function_with_valid_signature() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let cases = [
+            r#"(module
+                (func (export "decide") (param i32) (result i32) (local.get 0)))"#,
+            r#"(module
+                (func (export "decide") (result i64) (i64.const 0)))"#,
+            r#"(module
+                (global (export "decide") (mut i32) (i32.const 0)))"#,
+        ];
+        for wasm in cases {
+            let err = sandbox
+                .audit_manifest(&manifest, wasm)
+                .expect_err("invalid entry point must fail");
+            assert!(matches!(err, SandboxError::Execution(_)), "got {:?}", err);
+            assert_eq!(err.exit_code(), 1);
+        }
+    }
+
+    #[test]
+    fn missing_export_is_error_even_with_zero_decisions() {
+        let sandbox = Sandbox::new();
+        let manifest = make_manifest(vec![], vec![], CmpPolicy::Strict);
+
+        let missing = r#"(module (func (export "other") (result i32) (i32.const 1)))"#;
+        let err = sandbox
+            .audit_manifest(&manifest, missing)
+            .expect_err("missing export must fail even without decisions");
+        assert!(matches!(err, SandboxError::Execution(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+
+        let valid = r#"(module (func (export "decide") (result i32) (i32.const 0)))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, valid)
+            .expect("valid export with zero decisions should pass");
+        assert!(report.decisions.is_empty());
+        assert_eq!(report.exit_code(), 0);
+        assert!(report.passed());
+        assert_eq!(report.total_accesses(), 0);
+    }
+
+    #[test]
+    fn table_grow_above_limit_returns_minus_one() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (table $t 1 funcref)
+            (func (export "decide") (result i32)
+                (table.grow $t (ref.null func) (i32.const 20000))))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.decisions[0].value, -1);
+        assert_eq!(report.exit_code(), 0);
+        assert!(report.decisions[0].accesses.is_empty());
     }
 }
