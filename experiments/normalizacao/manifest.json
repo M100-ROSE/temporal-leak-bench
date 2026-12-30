@@ -37,6 +37,7 @@
     },
     {
       "id": "fechamento_7",
+      "value": 1290,
       "availability": { "earliest": 1800, "latest": 1800 }
     }
   ],
@@ -53,7 +54,8 @@
         "preco_3",
         "preco_4",
         "preco_5",
-        "preco_6"
+        "preco_6",
+        "fechamento_7"
       ]
     }
   ]

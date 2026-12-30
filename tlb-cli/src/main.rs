@@ -299,22 +299,26 @@ fn main() {
             }
         }
     } else if let Some(path) = &gateway_path {
+        // Gateway: the log generated from the manifest is saved for reference
+        // only. It cannot satisfy L9; L9 evidence must come from an observed
+        // protocol log (--protocol-log / manifest.protocol_log).
         let log = tlb_protocol::generate_gateway_log(&manifest);
         if let Err(e) = log.save(path) {
             eprintln!("Failed to save gateway protocol log '{}': {}", path, e);
             process::exit(1);
         }
-        Some(log)
+        None
     } else {
         None
     };
 
-    if let Some(log) = effective_log {
-        let policy = tlb_protocol::ProtocolPolicy::default();
-        findings.extend(tlb_protocol::ProtocolAuditor::audit(
-            &manifest, &log, &policy,
-        ));
-    }
+    // L9: only an observed protocol log can satisfy the audit. Without one,
+    // decisions with a model are not verified (L9 Indeterminate).
+    let policy = tlb_protocol::ProtocolPolicy::default();
+    let log_for_audit = effective_log.unwrap_or_else(tlb_protocol::ProtocolLog::new);
+    findings.extend(tlb_protocol::ProtocolAuditor::audit(
+        &manifest, &log_for_audit, &policy,
+    ));
 
     // Optional WASM sandbox audit (F3): runs the module once per decision against
     // the manifest and records a `WASM` violation for every decision with a leak.

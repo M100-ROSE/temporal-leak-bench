@@ -198,6 +198,13 @@ pub struct DetectedCase {
     pub decision_id: Option<String>,
 }
 
+/// Caso avaliado: universo de (class, decision_id) considerados na avaliação.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EvaluatedCase {
+    pub class: String,
+    pub decision_id: Option<String>,
+}
+
 #[derive(Clone, Debug)]
 pub struct ClassMetrics {
     pub tp: usize,
@@ -205,7 +212,9 @@ pub struct ClassMetrics {
     pub fn_: usize,
     pub precision: f64,
     pub recall: f64,
-    pub fpr: f64,
+    /// FPR = fp / (fp + tn). None quando não há negativos (fp + tn == 0).
+    pub fpr: Option<f64>,
+    /// False discovery rate = fp / (tp + fp).
     pub false_discovery_rate: f64,
     pub precision_interval: (f64, f64),
     pub recall_interval: (f64, f64),
@@ -226,7 +235,13 @@ pub fn wilson_interval(successes: usize, n: usize, z: f64) -> (f64, f64) {
     (lower.max(0.0).min(1.0), upper.max(0.0).min(1.0))
 }
 
-pub fn compute_metrics(expected: &[ExpectedCase], detected: &[DetectedCase]) -> BTreeMap<String, ClassMetrics> {
+/// Calcula métricas de classificação por classe.
+/// Recebe a lista de casos avaliados (`cases`) para determinar verdadeiros negativos.
+pub fn compute_metrics(
+    expected: &[ExpectedCase],
+    detected: &[DetectedCase],
+    cases: &[EvaluatedCase],
+) -> BTreeMap<String, ClassMetrics> {
     let mut classes = BTreeSet::new();
     for e in expected {
         classes.insert(e.class.clone());
@@ -234,8 +249,11 @@ pub fn compute_metrics(expected: &[ExpectedCase], detected: &[DetectedCase]) -> 
     for d in detected {
         classes.insert(d.class.clone());
     }
+    for c in cases {
+        classes.insert(c.class.clone());
+    }
 
-    // Cada detectiono casa com, no máximo, um expected (classe + decision_id).
+    // Cada detecção casa com, no máximo, um expected (classe + decision_id).
     let mut matched_detected = vec![false; detected.len()];
     let mut matched_expected = vec![false; expected.len()];
     let mut tp_by_class = BTreeMap::new();
@@ -268,14 +286,31 @@ pub fn compute_metrics(expected: &[ExpectedCase], detected: &[DetectedCase]) -> 
         }
     }
 
-    // Total de casos limpos (Clean) no conjunto de expected.
-    let tn = expected.iter().filter(|e| e.class == "Clean").count();
+    // Conjuntos para busca rápida de expected/detected (class, decision_id).
+    let expected_keys: BTreeSet<(String, Option<String>)> = expected
+        .iter()
+        .map(|e| (e.class.clone(), e.decision_id.clone()))
+        .collect();
+    let detected_keys: BTreeSet<(String, Option<String>)> = detected
+        .iter()
+        .map(|d| (d.class.clone(), d.decision_id.clone()))
+        .collect();
+
+    // True negatives por classe: casos em `cases` sem achado esperado e sem achado detectado.
+    let mut tn_by_class = BTreeMap::new();
+    for case in cases {
+        let key = (case.class.clone(), case.decision_id.clone());
+        if !expected_keys.contains(&key) && !detected_keys.contains(&key) {
+            *tn_by_class.entry(case.class.clone()).or_insert(0) += 1;
+        }
+    }
 
     let mut out = BTreeMap::new();
     for class in classes {
         let tp = *tp_by_class.get(&class).unwrap_or(&0);
         let fp = *fp_by_class.get(&class).unwrap_or(&0);
         let fn_ = *fn_by_class.get(&class).unwrap_or(&0);
+        let tn = *tn_by_class.get(&class).unwrap_or(&0);
 
         let precision = if tp + fp > 0 {
             tp as f64 / (tp + fp) as f64
@@ -287,14 +322,15 @@ pub fn compute_metrics(expected: &[ExpectedCase], detected: &[DetectedCase]) -> 
         } else {
             0.0
         };
-        let fpr = if tp + fp > 0 {
-            fp as f64 / (tp + fp) as f64
+        // FPR = fp / (fp + tn). None quando não há negativos (fp + tn == 0).
+        let fpr = if fp + tn > 0 {
+            Some(fp as f64 / (fp + tn) as f64)
         } else {
-            0.0
+            None
         };
-        // FPR = fp / (fp + tn), contando os casos limpos (tn = total de Clean).
-        let false_discovery_rate = if fp + tn > 0 {
-            fp as f64 / (fp + tn) as f64
+        // False discovery rate = fp / (tp + fp).
+        let false_discovery_rate = if tp + fp > 0 {
+            fp as f64 / (tp + fp) as f64
         } else {
             0.0
         };
@@ -413,14 +449,19 @@ mod tests {
             class: "L1".into(),
             decision_id: Some("dec1".into()),
         }];
-        let m = compute_metrics(&expected, &detected);
+        let cases = vec![EvaluatedCase {
+            class: "L1".into(),
+            decision_id: Some("dec1".into()),
+        }];
+        let m = compute_metrics(&expected, &detected, &cases);
         let l1 = m.get("L1").expect("L1 present");
         assert_eq!(l1.tp, 1);
         assert_eq!(l1.fp, 0);
         assert_eq!(l1.fn_, 0);
         assert!((l1.precision - 1.0).abs() < 1e-9);
         assert!((l1.recall - 1.0).abs() < 1e-9);
-        assert_eq!(l1.fpr, 0.0);
+        assert!(l1.fpr.is_none(), "fpr should be None when no negatives");
+        assert!((l1.false_discovery_rate - 0.0).abs() < 1e-9);
         // Wilson 1/1 -> upper=1, lower>0
         assert!(l1.recall_interval.0 > 0.0 && l1.recall_interval.1 <= 1.0);
     }
@@ -441,14 +482,25 @@ mod tests {
             class: "L1".into(),
             decision_id: Some("dec1".into()),
         }];
-        let m = compute_metrics(&expected, &detected);
+        let cases = vec![
+            EvaluatedCase {
+                class: "L1".into(),
+                decision_id: Some("dec1".into()),
+            },
+            EvaluatedCase {
+                class: "L1".into(),
+                decision_id: Some("dec2".into()),
+            },
+        ];
+        let m = compute_metrics(&expected, &detected, &cases);
         let l1 = m.get("L1").expect("L1 present");
         assert_eq!(l1.tp, 1);
         assert_eq!(l1.fp, 0);
         assert_eq!(l1.fn_, 1);
         assert!((l1.precision - 1.0).abs() < 1e-9);
         assert!((l1.recall - 0.5).abs() < 1e-9);
-        assert_eq!(l1.fpr, 0.0);
+        assert!(l1.fpr.is_none(), "fpr should be None when fp+tn==0");
+        assert!((l1.false_discovery_rate - 0.0).abs() < 1e-9);
     }
 
     #[test]
@@ -461,14 +513,59 @@ mod tests {
             class: "L1".into(),
             decision_id: Some("dec2".into()),
         }];
-        let m = compute_metrics(&expected, &detected);
+        let cases = vec![
+            EvaluatedCase {
+                class: "L1".into(),
+                decision_id: Some("dec1".into()),
+            },
+            EvaluatedCase {
+                class: "L1".into(),
+                decision_id: Some("dec2".into()),
+            },
+        ];
+        let m = compute_metrics(&expected, &detected, &cases);
         let l1 = m.get("L1").expect("L1 present");
         assert_eq!(l1.tp, 0);
         assert_eq!(l1.fp, 1);
         assert_eq!(l1.fn_, 1);
         assert!((l1.precision - 0.0).abs() < 1e-9);
         assert!((l1.recall - 0.0).abs() < 1e-9);
-        assert!((l1.fpr - 1.0).abs() < 1e-9);
+        assert!((l1.fpr.unwrap() - 1.0).abs() < 1e-9);
+        assert!((l1.false_discovery_rate - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn metrics_two_rates_differ() {
+        // expected: L1@dec1, L1@dec2
+        // detected: L1@dec1, L1@dec2, L1@dec3 (FP)
+        // cases: dec1..dec6 → tn = dec4, dec5, dec6 (3)
+        // tp=2, fp=1, tn=3
+        // fdr = fp/(tp+fp) = 1/3 ≈ 0.333
+        // fpr = fp/(fp+tn) = 1/4 = 0.25
+        let expected = vec![
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()) },
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec2".into()) },
+        ];
+        let detected = vec![
+            DetectedCase { class: "L1".into(), decision_id: Some("dec1".into()) },
+            DetectedCase { class: "L1".into(), decision_id: Some("dec2".into()) },
+            DetectedCase { class: "L1".into(), decision_id: Some("dec3".into()) }, // FP
+        ];
+        let cases = vec![
+            EvaluatedCase { class: "L1".into(), decision_id: Some("dec1".into()) },
+            EvaluatedCase { class: "L1".into(), decision_id: Some("dec2".into()) },
+            EvaluatedCase { class: "L1".into(), decision_id: Some("dec3".into()) },
+            EvaluatedCase { class: "L1".into(), decision_id: Some("dec4".into()) },
+            EvaluatedCase { class: "L1".into(), decision_id: Some("dec5".into()) },
+            EvaluatedCase { class: "L1".into(), decision_id: Some("dec6".into()) },
+        ];
+        let m = compute_metrics(&expected, &detected, &cases);
+        let l1 = m.get("L1").expect("L1 present");
+        assert_eq!(l1.tp, 2);
+        assert_eq!(l1.fp, 1);
+        assert_eq!(l1.fn_, 0);
+        assert_eq!(l1.fpr, Some(0.25));
+        assert!((l1.false_discovery_rate - 1.0/3.0).abs() < 1e-9);
     }
 
     #[test]

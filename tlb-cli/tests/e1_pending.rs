@@ -175,7 +175,7 @@ fn experiments_normalizacao_has_six_prices_rule_empty_table_and_no_wat() {
     let sources = manifest["sources"]
         .as_array()
         .expect("experiment manifest must have sources");
-    assert_eq!(sources.len(), 6, "expected six prices");
+    assert_eq!(sources.len(), 7, "expected seven prices");
     for source in sources {
         assert!(
             source["value"].as_i64().is_some(),
