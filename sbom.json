@@ -1,0 +1,509 @@
+{
+    "schema":  "cargo-lock-v1",
+    "packages":  [
+                     {
+                         "name":  "addr2line",
+                         "version":  "0.26.1"
+                     },
+                     {
+                         "name":  "allocator-api2",
+                         "version":  "0.2.22"
+                     },
+                     {
+                         "name":  "anyhow",
+                         "version":  "1.0.105"
+                     },
+                     {
+                         "name":  "arbitrary",
+                         "version":  "1.5.0"
+                     },
+                     {
+                         "name":  "bitflags",
+                         "version":  "2.13.3"
+                     },
+                     {
+                         "name":  "block-buffer",
+                         "version":  "0.10.4"
+                     },
+                     {
+                         "name":  "bumpalo",
+                         "version":  "3.20.4"
+                     },
+                     {
+                         "name":  "cc",
+                         "version":  "1.16.0"
+                     },
+                     {
+                         "name":  "cfg-if",
+                         "version":  "1.0.5"
+                     },
+                     {
+                         "name":  "cobs",
+                         "version":  "0.3.0"
+                     },
+                     {
+                         "name":  "cpp_demangle",
+                         "version":  "0.5.1"
+                     },
+                     {
+                         "name":  "cpufeatures",
+                         "version":  "0.2.17"
+                     },
+                     {
+                         "name":  "cranelift-assembler-x64",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-assembler-x64-meta",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-bforest",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-bitset",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-codegen",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-codegen-meta",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-codegen-shared",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-control",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-entity",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-frontend",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-isle",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-native",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "cranelift-srcgen",
+                         "version":  "0.139.1"
+                     },
+                     {
+                         "name":  "crc32fast",
+                         "version":  "1.5.6"
+                     },
+                     {
+                         "name":  "crypto-common",
+                         "version":  "0.1.7"
+                     },
+                     {
+                         "name":  "digest",
+                         "version":  "0.10.7"
+                     },
+                     {
+                         "name":  "either",
+                         "version":  "1.19.0"
+                     },
+                     {
+                         "name":  "embedded-io",
+                         "version":  "0.4.0"
+                     },
+                     {
+                         "name":  "embedded-io",
+                         "version":  "0.6.1"
+                     },
+                     {
+                         "name":  "equivalent",
+                         "version":  "1.0.3"
+                     },
+                     {
+                         "name":  "errno",
+                         "version":  "0.3.15"
+                     },
+                     {
+                         "name":  "find-msvc-tools",
+                         "version":  "0.1.18"
+                     },
+                     {
+                         "name":  "fnv",
+                         "version":  "1.0.7"
+                     },
+                     {
+                         "name":  "foldhash",
+                         "version":  "0.2.0"
+                     },
+                     {
+                         "name":  "futures",
+                         "version":  "0.3.34"
+                     },
+                     {
+                         "name":  "futures-channel",
+                         "version":  "0.3.34"
+                     },
+                     {
+                         "name":  "futures-core",
+                         "version":  "0.3.34"
+                     },
+                     {
+                         "name":  "futures-io",
+                         "version":  "0.3.34"
+                     },
+                     {
+                         "name":  "futures-sink",
+                         "version":  "0.3.34"
+                     },
+                     {
+                         "name":  "futures-task",
+                         "version":  "0.3.34"
+                     },
+                     {
+                         "name":  "futures-util",
+                         "version":  "0.3.34"
+                     },
+                     {
+                         "name":  "generic-array",
+                         "version":  "0.14.7"
+                     },
+                     {
+                         "name":  "gimli",
+                         "version":  "0.33.0"
+                     },
+                     {
+                         "name":  "hashbrown",
+                         "version":  "0.16.1"
+                     },
+                     {
+                         "name":  "hashbrown",
+                         "version":  "0.17.2"
+                     },
+                     {
+                         "name":  "heck",
+                         "version":  "0.5.0"
+                     },
+                     {
+                         "name":  "indexmap",
+                         "version":  "2.15.0"
+                     },
+                     {
+                         "name":  "itertools",
+                         "version":  "0.14.0"
+                     },
+                     {
+                         "name":  "itoa",
+                         "version":  "1.0.19"
+                     },
+                     {
+                         "name":  "leb128fmt",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "libc",
+                         "version":  "0.2.192"
+                     },
+                     {
+                         "name":  "libm",
+                         "version":  "0.2.16"
+                     },
+                     {
+                         "name":  "linux-raw-sys",
+                         "version":  "0.12.1"
+                     },
+                     {
+                         "name":  "log",
+                         "version":  "0.4.35"
+                     },
+                     {
+                         "name":  "mach2",
+                         "version":  "0.6.0"
+                     },
+                     {
+                         "name":  "memchr",
+                         "version":  "2.8.4"
+                     },
+                     {
+                         "name":  "memfd",
+                         "version":  "0.6.6"
+                     },
+                     {
+                         "name":  "object",
+                         "version":  "0.40.0"
+                     },
+                     {
+                         "name":  "once_cell",
+                         "version":  "1.21.4"
+                     },
+                     {
+                         "name":  "pin-project-lite",
+                         "version":  "0.2.19"
+                     },
+                     {
+                         "name":  "postcard",
+                         "version":  "1.2.0"
+                     },
+                     {
+                         "name":  "proc-macro2",
+                         "version":  "1.0.113"
+                     },
+                     {
+                         "name":  "pulley-interpreter",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "pulley-macros",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "quote",
+                         "version":  "1.0.47"
+                     },
+                     {
+                         "name":  "regalloc2",
+                         "version":  "0.15.4"
+                     },
+                     {
+                         "name":  "rustc-demangle",
+                         "version":  "0.1.28"
+                     },
+                     {
+                         "name":  "rustc-hash",
+                         "version":  "2.1.5"
+                     },
+                     {
+                         "name":  "rustix",
+                         "version":  "1.1.7"
+                     },
+                     {
+                         "name":  "semver",
+                         "version":  "1.0.28"
+                     },
+                     {
+                         "name":  "serde",
+                         "version":  "1.0.230"
+                     },
+                     {
+                         "name":  "serde_core",
+                         "version":  "1.0.230"
+                     },
+                     {
+                         "name":  "serde_derive",
+                         "version":  "1.0.230"
+                     },
+                     {
+                         "name":  "serde_json",
+                         "version":  "1.0.157"
+                     },
+                     {
+                         "name":  "sha2",
+                         "version":  "0.10.9"
+                     },
+                     {
+                         "name":  "shlex",
+                         "version":  "2.0.1"
+                     },
+                     {
+                         "name":  "slab",
+                         "version":  "0.4.12"
+                     },
+                     {
+                         "name":  "smallvec",
+                         "version":  "1.16.7"
+                     },
+                     {
+                         "name":  "stable_deref_trait",
+                         "version":  "1.2.1"
+                     },
+                     {
+                         "name":  "syn",
+                         "version":  "3.0.12"
+                     },
+                     {
+                         "name":  "target-lexicon",
+                         "version":  "0.13.6"
+                     },
+                     {
+                         "name":  "termcolor",
+                         "version":  "1.4.1"
+                     },
+                     {
+                         "name":  "thiserror",
+                         "version":  "2.0.27"
+                     },
+                     {
+                         "name":  "thiserror-impl",
+                         "version":  "2.0.27"
+                     },
+                     {
+                         "name":  "tlb-adversarial",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-assurance",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-bench",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-cli",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-contract",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-core",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-dataset",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-detect",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-gen",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-lineage",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-manifest",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-protocol",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-refpipes",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-report",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "tlb-sandbox",
+                         "version":  "0.1.0"
+                     },
+                     {
+                         "name":  "typenum",
+                         "version":  "1.20.1"
+                     },
+                     {
+                         "name":  "unicode-ident",
+                         "version":  "1.0.27"
+                     },
+                     {
+                         "name":  "unicode-width",
+                         "version":  "0.2.3"
+                     },
+                     {
+                         "name":  "version_check",
+                         "version":  "0.9.5"
+                     },
+                     {
+                         "name":  "wasm-encoder",
+                         "version":  "0.264.0"
+                     },
+                     {
+                         "name":  "wasmparser",
+                         "version":  "0.264.0"
+                     },
+                     {
+                         "name":  "wasmprinter",
+                         "version":  "0.264.0"
+                     },
+                     {
+                         "name":  "wasmtime",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-environ",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-component-util",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-core",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-cranelift",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-fiber",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-jit-debug",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-jit-icache-coherence",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-unwinder",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wasmtime-internal-versioned-export-macros",
+                         "version":  "52.0.1"
+                     },
+                     {
+                         "name":  "wast",
+                         "version":  "264.0.0"
+                     },
+                     {
+                         "name":  "wat",
+                         "version":  "1.264.0"
+                     },
+                     {
+                         "name":  "winapi-util",
+                         "version":  "0.1.11"
+                     },
+                     {
+                         "name":  "windows-link",
+                         "version":  "0.2.1"
+                     },
+                     {
+                         "name":  "windows-link",
+                         "version":  "0.101.0"
+                     },
+                     {
+                         "name":  "windows-sys",
+                         "version":  "0.61.2"
+                     },
+                     {
+                         "name":  "windows-sys",
+                         "version":  "0.101.0"
+                     },
+                     {
+                         "name":  "zmij",
+                         "version":  "1.0.23"
+                     }
+                 ]
+}

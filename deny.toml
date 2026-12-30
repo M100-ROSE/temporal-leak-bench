@@ -1,0 +1,4 @@
+# Configuração para cargo-deny (cargo-audit)
+# Instale o cargo-deny e execute `cargo deny check` para auditoria de vulnerabilidades conhecidas.
+advisories = { vulnerability = { deny = [ "unmaintained", "untracked" ], severity = ["high"] } }
+licenses = { allow = [ "MIT", "Apache-2.0", "ISC", "BSD-2-Clause", "BSD-3-Clause" ] }
