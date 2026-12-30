@@ -117,6 +117,7 @@ mod tests {
         SourceDecl {
             id: id.into(),
             role: None,
+            value: None,
             availability: Availability {
                 earliest: earliest.map(Stamp::new),
                 latest: latest.map(Stamp::new),

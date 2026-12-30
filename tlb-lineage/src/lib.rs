@@ -364,6 +364,7 @@ mod tests {
             sources: vec![SourceDecl {
                 id: "src1".into(),
                 role: None,
+                value: None,
                 availability: Availability {
                     earliest: Some(Stamp::new(0)),
                     latest: Some(Stamp::new(50)),
@@ -406,6 +407,7 @@ mod tests {
             sources: vec![SourceDecl {
                 id: "src1".into(),
                 role: None,
+                value: None,
                 availability: Availability {
                     earliest: Some(Stamp::new(0)),
                     latest: Some(Stamp::new(50)),
@@ -498,6 +500,7 @@ mod tests {
         SourceDecl {
             id: id.into(),
             role: None,
+            value: None,
             availability: Availability {
                 earliest: earliest.map(Stamp::new),
                 latest: latest.map(Stamp::new),

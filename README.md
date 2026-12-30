@@ -44,8 +44,11 @@ Se não for possível provar que a condição vale, o resultado **não é PASS**
 - **L9** — auditoria de protocolo experimental: cruza decisões com o
   `ProtocolLog` (jsonl). Evento de fit/deploy depois da decisão ou deploy antes
   do fit → `Violation`; eventos ausentes para o modelo → `Indeterminate`.
-- **L10** — operadores com mais de três entradas (possível lookup/cache):
-  `Conditional`/`Fit` → `Violation`; demais tipos → `Indeterminate`.
+- **L10** — **NÃO implementada**. A quantidade de entradas de um operador não
+  é usada como heurística e `detect_l10` sempre retorna vazio; não há heurística
+  substituta. Operadores `Conditional`, `Fit`, `Window`, `Opaque` etc. cujo
+  intervalo não é resolvível já são sinalizados por L3/L1 quando uma decisão
+  depende deles (direta ou indiretamente).
 
 ## Vintages e revisões (F2)
 
@@ -97,22 +100,32 @@ sources, operators ou models.
 
 A crate `tlb-sandbox` executa um módulo WebAssembly (binário `.wasm` ou texto
 WAT) dentro do Wasmtime, sem WASI e sem acesso a relógio, rede, arquivos ou
-gerador aleatório. O único import disponível é a função `read(i32) -> i32`
+gerador aleatório. O único import disponível é a função `read`
 (qualquer nome de módulo, tipicamente `env`), que recebe um índice 0-based em
-`manifest.sources`. Ela retorna `1` quando o acesso é permitido e `0` quando é
-recusado, sem trap; a recusa nunca interrompe o módulo.
+`manifest.sources`. O contrato canônico é `read(i32) -> i64`: cada source pode
+declarar um `value` opcional numérico (`SourceDecl.value`, default ausente → `0`);
+quando o acesso é permitido, `read` retorna o `value` da source como `i64`, e
+quando é recusado retorna o sentinela `i64::MIN` (`READ_REFUSED`), sem trap. A
+recusa nunca interrompe o módulo. Por compatibilidade com módulos e fixtures
+antigos, a assinatura legada `read(i32) -> i32` também é aceita, mantendo o
+comportamento antigo (`1` permitido / `0` recusado). Qualquer outra assinatura
+ou importação é rejeitada.
 
 Classificação de cada chamada a `read`:
 
-- índice inválido ou fonte fora de `decision.features` → `Undeclared`;
+- índice inválido ou fonte não declarada para a decisão → `Undeclared`. As
+  fontes declaradas incluem `decision.features` e as sources alcançadas
+  transitivamente pelos `inputs` de operadores referenciados nas features
+  (qualquer `kind`, com tratamento de ciclos);
 - fonte declarada que falha em `verify_feature_availability` (política
   strict/weak e `feature_cutoff`, mesma regra da F1) → `Unavailable`;
 - caso contrário → `Allowed`.
 
 Qualquer acesso com status diferente de `Allowed` é vazamento. O relatório
-continua válido mesmo que o módulo ignore a recusa (valor `0`) e retorne
-normalmente: nesse caso a saída permanece 2. Importação desconhecida, import de
-tipo não-função, assinatura errada de `read`, mais de uma importação, export
+continua válido mesmo que o módulo ignore a recusa (sentinel `i64::MIN` no
+contrato canônico ou `0` no legado) e retorne normalmente: nesse caso a saída
+permanece 2. Importação desconhecida, import de tipo não-função, assinatura
+errada de `read`, mais de uma importação, export
 ausente, loop infinito ou qualquer erro de carga/execução do módulo viram erro
 `SandboxError` e saída 1, sem gerar relatório.
 
@@ -190,7 +203,7 @@ finding, na ordem do relatório:
 
 - com `decision_id`: `Finding {class}: {verdict} ({decision_id})`
   (ex.: `Finding L3: FAIL (dec1)`);
-- sem `decision_id`: `Finding {class}: {verdict}` (ex.: `Finding L10: FAIL`).
+- sem `decision_id`: `Finding {class}: {verdict}` (ex.: `Finding L3: IND`).
 
 Quando não há findings, nenhuma linha `Finding` é impressa.
 
@@ -241,7 +254,11 @@ Localizadas em `fixtures/refpipes/`:
 - `l9_clean.json`, `l9_positive.json`, `l9_ambiguous.json` +
   `protocol_l9_clean.jsonl`, `protocol_l9_positive.jsonl`,
   `protocol_l9_ambiguous.jsonl` — L9 (usar `--protocol-log`).
-- `l10_clean.json`, `l10_positive.json`, `l10_ambiguous.json` — L10.
+- `l10_clean.json` (derive com fonte a tempo, PASS), `l10_positive.json`
+  (operador `conditional` usado como feature, L3 `Indeterminate`),
+  `l10_ambiguous.json` (derive com uma fonte sem `availability`, feature
+  usada, L3 `Indeterminate`) — L10 não é implementada; esses fixtures exercitam
+  a semântica de L3 para operadores não-`derive`/desconhecidos.
 - `wasm_read_source0.wat` — módulo WASM que chama `read(0)` e devolve o
   resultado (PASS com `clean_ok.json`).
 - `wasm_ignore_refusal.wat` — módulo WASM que ignora a recusa de `read(0)` e
@@ -253,11 +270,14 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (271 testes): 55 em `tlb-detect`, 36 em `tlb-sandbox`, 21 em
+Suíte atual (279 testes): 55 em `tlb-detect`, 40 em `tlb-sandbox` (36 de lib +
+2 em `tlb-sandbox/tests/f3_host_values.rs` + 2 em
+`tlb-sandbox/tests/f3_feature_reachability.rs`), 21 em
 `tlb-lineage`, 14 em `tlb-assurance`, 22 em `tlb-protocol`, 11 em
 `tlb-dataset`, 22 em `tlb-core`, 10 em `tlb-contract`, 9 em `tlb-manifest`,
 10 em `tlb-report`, 8 em `tlb-refpipes`, 3 em `tlb-adversarial`, 7 em
 `tlb-bench`, 3 de lib em `tlb-cli`, 18 de CLI em
 `tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs`, 6 em
-`tlb-cli/tests/f2_flags.rs`, 1 em `tlb-cli/tests/f3_bug_null_model.rs` e 10 em
-`tlb-cli/tests/f3_wasm_cli.rs`.
+`tlb-cli/tests/f2_flags.rs`, 1 em `tlb-cli/tests/f3_bug_null_model.rs`, 10 em
+`tlb-cli/tests/f3_wasm_cli.rs` e 4 em
+`tlb-cli/tests/f3_derive_many_sources.rs`.

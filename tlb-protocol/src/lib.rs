@@ -290,6 +290,7 @@ mod tests {
             sources: vec![SourceDecl {
                 id: "src1".into(),
                 role: None,
+                value: None,
                 availability: Availability {
                     earliest: Some(Stamp::new(0)),
                     latest: Some(Stamp::new(50)),

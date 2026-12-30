@@ -20,6 +20,8 @@ pub struct SourceDecl {
     pub id: String,
     #[serde(default)]
     pub role: Option<SourceRole>,
+    #[serde(default)]
+    pub value: Option<i32>,
     pub availability: Availability,
 }
 

@@ -14,6 +14,10 @@ use wasmtime::{
 /// Default exported entry point executed for each decision.
 pub const DEFAULT_FUNCTION: &str = "decide";
 
+/// Sentinel returned by the canonical `read(i32) -> i64` host function when an
+/// access is refused (Unavailable, Undeclared or invalid index).
+pub const READ_REFUSED: i64 = i64::MIN;
+
 /// Maximum fuel (roughly, instructions) available to a single decision execution.
 pub const FUEL_LIMIT: u64 = 1_000_000;
 
@@ -112,6 +116,7 @@ impl SandboxReport {
 
 struct HostState {
     sources: Vec<String>,
+    values: Vec<Option<i32>>,
     features: HashSet<String>,
     decision_time: i128,
     feature_cutoff: Option<i128>,
@@ -144,14 +149,32 @@ fn classify_access(state: &HostState, index: i32) -> (Option<String>, AccessStat
     (Some(source_id.clone()), status)
 }
 
-fn host_read(mut caller: Caller<'_, HostState>, index: i32) -> i32 {
-    let state = caller.data_mut();
+fn record_access(state: &mut HostState, index: i32) -> AccessStatus {
     let (source_id, status) = classify_access(state, index);
     state.accesses.push(AccessRecord {
         index,
         source_id,
         status,
     });
+    status
+}
+
+fn host_read_i64(mut caller: Caller<'_, HostState>, index: i32) -> i64 {
+    let state = caller.data_mut();
+    let status = record_access(state, index);
+    if status == AccessStatus::Allowed {
+        usize::try_from(index)
+            .ok()
+            .and_then(|idx| state.values.get(idx).copied().flatten())
+            .unwrap_or(0) as i64
+    } else {
+        READ_REFUSED
+    }
+}
+
+fn host_read_i32_legacy(mut caller: Caller<'_, HostState>, index: i32) -> i32 {
+    let state = caller.data_mut();
+    let status = record_access(state, index);
     if status == AccessStatus::Allowed {
         1
     } else {
@@ -159,11 +182,22 @@ fn host_read(mut caller: Caller<'_, HostState>, index: i32) -> i32 {
     }
 }
 
+/// Host import signature contract selected from the module's `read` import.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ReadContract {
+    /// Canonical contract: `read(i32) -> i64`, returns the source value or
+    /// `READ_REFUSED`.
+    I64,
+    /// Legacy contract: `read(i32) -> i32`, returns 1 (allowed) or 0 (refused).
+    I32Legacy,
+}
+
 #[derive(Debug)]
 struct CompiledModule {
     engine: Engine,
     module: Module,
     import_module: Option<String>,
+    read_contract: ReadContract,
 }
 
 /// Handle to a compiled WASM module whose imports were validated.
@@ -191,33 +225,60 @@ impl SandboxModule {
         validate_entry_point(&compiled.module, function)?;
         // Compute lineage intervals once for the whole manifest.
         let intervals = Arc::new(Lineage::compute_intervals(manifest));
-        let source_ids: Vec<String> = manifest.sources.iter().map(|s| s.id.clone()).collect();
 
         let mut linker: Linker<HostState> = Linker::new(&compiled.engine);
         if let Some(module_name) = &compiled.import_module {
-            linker
-                .func_wrap(module_name.as_str(), "read", host_read)
-                .map_err(|e| {
-                    SandboxError::Load(format!("failed to register host import 'read': {e}"))
-                })?;
+            let register: Result<_, _> = match compiled.read_contract {
+                ReadContract::I64 => linker.func_wrap(module_name.as_str(), "read", host_read_i64),
+                ReadContract::I32Legacy => {
+                    linker.func_wrap(module_name.as_str(), "read", host_read_i32_legacy)
+                }
+            };
+            register.map_err(|e| {
+                SandboxError::Load(format!("failed to register host import 'read': {e}"))
+            })?;
         }
 
         let mut decisions = Vec::with_capacity(manifest.decisions.len());
         for decision in &manifest.decisions {
-            let outcome = execute_decision(
-                compiled,
-                &linker,
-                manifest,
-                decision,
-                &intervals,
-                &source_ids,
-                function,
-            )?;
+            let outcome =
+                execute_decision(compiled, &linker, manifest, decision, &intervals, function)?;
             decisions.push(outcome);
         }
 
         Ok(SandboxReport { decisions })
     }
+}
+
+/// Sources declared for a decision, following operator inputs transitively.
+/// Any operator kind is traversed, and cycles are handled with `visited`.
+/// Unknown ids and model ids are ignored.
+fn declared_sources(manifest: &PipelineManifest, decision: &DecisionDecl) -> HashSet<String> {
+    let source_ids: HashSet<&str> = manifest.sources.iter().map(|s| s.id.as_str()).collect();
+    let operators: HashMap<&str, &tlb_manifest::OperatorDecl> = manifest
+        .operators
+        .iter()
+        .map(|o| (o.id.as_str(), o))
+        .collect();
+
+    let mut declared = HashSet::new();
+    let mut visited: HashSet<&str> = HashSet::new();
+    let mut stack: Vec<&str> = decision.features.iter().map(|s| s.as_str()).collect();
+    while let Some(id) = stack.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        if source_ids.contains(id) {
+            declared.insert(id.to_string());
+            continue;
+        }
+        if let Some(op) = operators.get(id) {
+            for input in &op.inputs {
+                stack.push(input.as_str());
+            }
+        }
+    }
+    declared
 }
 
 fn execute_decision(
@@ -226,9 +287,10 @@ fn execute_decision(
     manifest: &PipelineManifest,
     decision: &DecisionDecl,
     intervals: &Arc<HashMap<String, Interval>>,
-    source_ids: &[String],
     function: &str,
 ) -> Result<DecisionOutcome, SandboxError> {
+    let source_ids: Vec<String> = manifest.sources.iter().map(|s| s.id.clone()).collect();
+    let source_values: Vec<Option<i32>> = manifest.sources.iter().map(|s| s.value).collect();
     // Fresh store/instance per decision: no global state survives across decisions.
     let limits = StoreLimitsBuilder::new()
         .memory_size(MEMORY_LIMIT_BYTES)
@@ -238,8 +300,9 @@ fn execute_decision(
         .instances(INSTANCE_COUNT_LIMIT)
         .build();
     let state = HostState {
-        sources: source_ids.to_vec(),
-        features: decision.features.iter().cloned().collect(),
+        sources: source_ids,
+        values: source_values,
+        features: declared_sources(manifest, decision),
         decision_time: decision.time.0,
         feature_cutoff: decision.feature_cutoff.map(|c| c.0),
         policy: manifest.task.comparison,
@@ -331,21 +394,21 @@ fn validate_entry_point(module: &Module, function: &str) -> Result<(), SandboxEr
     }
 }
 
-fn validate_imports(module: &Module) -> Result<Option<String>, SandboxError> {
+fn validate_imports(module: &Module) -> Result<Option<(String, ReadContract)>, SandboxError> {
     let imports: Vec<_> = module.imports().collect();
     if imports.is_empty() {
         return Ok(None);
     }
     if imports.len() > 1 {
         return Err(SandboxError::Load(format!(
-            "module may import at most the single host function 'read(i32) -> i32', found {} imports",
+            "module may import at most the single host function 'read(i32) -> i64' (or legacy 'read(i32) -> i32'), found {} imports",
             imports.len()
         )));
     }
     let import = &imports[0];
     if import.name() != "read" {
         return Err(SandboxError::Load(format!(
-            "unsupported import '{}::{}': only 'read(i32) -> i32' is allowed",
+            "unsupported import '{}::{}': only 'read(i32) -> i64' (or legacy 'read(i32) -> i32') is allowed",
             import.module(),
             import.name()
         )));
@@ -354,21 +417,25 @@ fn validate_imports(module: &Module) -> Result<Option<String>, SandboxError> {
         ExternType::Func(func_ty) => {
             let params: Vec<ValType> = func_ty.params().collect();
             let results: Vec<ValType> = func_ty.results().collect();
-            if params.len() == 1
-                && matches!(params.first(), Some(ValType::I32))
-                && results.len() == 1
-                && matches!(results.first(), Some(ValType::I32))
+            if params.len() == 1 && matches!(params.first(), Some(ValType::I32)) && results.len() == 1
             {
-                Ok(Some(import.module().to_string()))
-            } else {
-                Err(SandboxError::Load(format!(
-                    "unsupported import '{}::read': expected signature (i32) -> i32",
-                    import.module()
-                )))
+                match results.first() {
+                    Some(ValType::I64) => {
+                        return Ok(Some((import.module().to_string(), ReadContract::I64)))
+                    }
+                    Some(ValType::I32) => {
+                        return Ok(Some((import.module().to_string(), ReadContract::I32Legacy)))
+                    }
+                    _ => {}
+                }
             }
+            Err(SandboxError::Load(format!(
+                "unsupported import '{}::read': expected signature (i32) -> i64 or legacy (i32) -> i32",
+                import.module()
+            )))
         }
         other => Err(SandboxError::Load(format!(
-            "unsupported import '{}::{}' of non-function type {:?}: only 'read(i32) -> i32' is allowed",
+            "unsupported import '{}::{}' of non-function type {:?}: only 'read(i32) -> i64' (or legacy 'read(i32) -> i32') is allowed",
             import.module(),
             import.name(),
             other
@@ -398,12 +465,16 @@ impl Sandbox {
     pub fn load_module(&self, wasm: impl AsRef<[u8]>) -> Result<SandboxModule, SandboxError> {
         let module = Module::new(&self.engine, wasm)
             .map_err(|e| SandboxError::Load(format!("failed to compile module: {e}")))?;
-        let import_module = validate_imports(&module)?;
+        let (import_module, read_contract) = match validate_imports(&module)? {
+            Some((module_name, contract)) => (Some(module_name), contract),
+            None => (None, ReadContract::I64),
+        };
         Ok(SandboxModule {
             inner: Arc::new(CompiledModule {
                 engine: self.engine.clone(),
                 module,
                 import_module,
+                read_contract,
             }),
         })
     }
@@ -497,6 +568,7 @@ mod tests {
                 .map(|(id, earliest, latest)| SourceDecl {
                     id: id.to_string(),
                     role: None,
+                    value: None,
                     availability: Availability {
                         earliest: earliest.map(Stamp::new),
                         latest: latest.map(Stamp::new),

@@ -890,6 +890,7 @@ dependencies = [
 name = "tlb-sandbox"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tlb-core",
  "tlb-detect",
  "tlb-lineage",

@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use tlb_core::{Ext, Finding, Interval, Verdict};
 use tlb_dataset::DatasetStore;
 use tlb_lineage::Lineage;
-use tlb_manifest::{CmpPolicy, ModelDecl, OperatorKind, PipelineManifest, SourceRole};
+use tlb_manifest::{CmpPolicy, ModelDecl, PipelineManifest, SourceRole};
 
 pub struct StructuralDetector;
 
@@ -616,35 +616,12 @@ impl StructuralDetector {
         Self::detect_l8_with(manifest, &intervals, &models)
     }
 
-    /// L10: lookup/cache operators.
-    ///
-    /// Operators consuming more than three distinct inputs are treated as
-    /// potential lookup/cache tables:
-    /// - `Conditional`/`Fit` kinds with > 3 inputs → `Violation`;
-    /// - any other kind with > 3 inputs → `Indeterminate`.
-    fn detect_l10_with(manifest: &PipelineManifest) -> Vec<Finding> {
-        let mut findings = Vec::new();
-
-        // Emit Violations before Indeterminate findings so the output is
-        // independent of operator declaration order.
-        for verdict in [Verdict::Violation, Verdict::Indeterminate] {
-            for op in &manifest.operators {
-                if op.inputs.len() <= 3 {
-                    continue;
-                }
-                let is_violation = matches!(op.kind, OperatorKind::Conditional | OperatorKind::Fit);
-                let matches_verdict = (verdict == Verdict::Violation) == is_violation;
-                if matches_verdict {
-                    findings.push(Finding {
-                        class: "L10".to_string(),
-                        verdict,
-                        decision_id: None,
-                    });
-                }
-            }
-        }
-
-        findings
+    /// L10 is NOT implemented. Input count is not a heuristic: operators whose
+    /// interval cannot be resolved (Conditional, Fit, Window, Opaque, ...) are
+    /// already flagged by L3/L1 when a decision depends on them. This detector
+    /// always returns no findings.
+    fn detect_l10_with(_manifest: &PipelineManifest) -> Vec<Finding> {
+        Vec::new()
     }
 
     pub fn detect_l10(
@@ -663,8 +640,9 @@ impl StructuralDetector {
     ///
     /// Findings idênticos são deduplicados pela chave
     /// `(class, verdict, decision_id)`, preservando a primeira ocorrência e a
-    /// ordem original de emissão (ex.: dois operadores `Conditional` com >3
-    /// inputs produzem um único finding `L10` sem `decision_id`).
+    /// ordem original de emissão (ex.: duas decisões com o mesmo id e a mesma
+    /// feature desconhecida produzem um único finding `L3` `Indeterminate`).
+    /// L10 está não implementada e não contribui findings.
     pub fn run_checks(
         manifest: &PipelineManifest,
         dataset_store: Option<&DatasetStore>,
@@ -728,6 +706,7 @@ fn build_manifest(
             .map(|(id, earliest, latest)| tlb_manifest::SourceDecl {
                 id: id.to_string(),
                 role: None,
+                value: None,
                 availability: tlb_manifest::Availability {
                     earliest: earliest.map(tlb_core::Stamp::new),
                     latest: latest.map(tlb_core::Stamp::new),
@@ -1375,21 +1354,28 @@ mod tests {
     }
 
     #[test]
-    fn l10_conditional_many_inputs_is_violation() {
-        let manifest = four_inputs_manifest(OperatorKind::Conditional);
-        let findings = StructuralDetector::detect_l10(&manifest, None);
-        assert!(findings
+    fn conditional_many_inputs_used_by_decision_is_l3_indeterminate_without_l10() {
+        let mut manifest = four_inputs_manifest(OperatorKind::Conditional);
+        manifest.decisions[0].features = vec!["op1".into()];
+        assert!(StructuralDetector::detect_l10(&manifest, None).is_empty());
+        let all = StructuralDetector::run_checks(&manifest, None);
+        assert!(!all.iter().any(|f| f.class == "L10"), "got {:?}", all);
+        assert!(all
             .iter()
-            .any(|f| f.class == "L10" && f.verdict == Verdict::Violation));
+            .any(|f| f.class == "L3" && f.verdict == Verdict::Indeterminate));
     }
 
     #[test]
-    fn l10_derive_many_inputs_is_indeterminate() {
-        let manifest = four_inputs_manifest(OperatorKind::Derive);
-        let findings = StructuralDetector::detect_l10(&manifest, None);
-        assert!(findings
-            .iter()
-            .any(|f| f.class == "L10" && f.verdict == Verdict::Indeterminate));
+    fn derive_many_available_sources_is_clean_without_l10() {
+        let mut manifest = four_inputs_manifest(OperatorKind::Derive);
+        manifest.decisions[0].features = vec!["op1".into()];
+        assert!(StructuralDetector::detect_l10(&manifest, None).is_empty());
+        let all = StructuralDetector::run_checks(&manifest, None);
+        assert!(
+            all.is_empty(),
+            "derive over available sources should be clean, got {:?}",
+            all
+        );
     }
 
     // --- Edge cases and helper coverage ---
@@ -2046,47 +2032,32 @@ mod tests {
     #[test]
     fn run_checks_deduplicates_identical_findings() {
         let manifest = build_manifest(
-            vec![
-                ("a", Some(0), Some(50)),
-                ("b", Some(0), Some(50)),
-                ("c", Some(0), Some(50)),
-                ("d", Some(0), Some(50)),
-            ],
-            vec![
-                OperatorDecl {
-                    id: "op1".into(),
-                    kind: OperatorKind::Conditional,
-                    inputs: vec!["a".into(), "b".into(), "c".into(), "d".into()],
-                    max_delay_seconds: 0,
-                    closed_at: None,
-                    lateness: None,
-                    branches: None,
-                },
-                OperatorDecl {
-                    id: "op2".into(),
-                    kind: OperatorKind::Conditional,
-                    inputs: vec!["a".into(), "b".into(), "c".into(), "d".into()],
-                    max_delay_seconds: 0,
-                    closed_at: None,
-                    lateness: None,
-                    branches: None,
-                },
-            ],
             vec![],
-            vec![DecisionDecl {
-                id: "dec1".into(),
-                time: Stamp::new(100),
-                feature_cutoff: Some(Stamp::new(100)),
-                features: vec![],
-                model: None,
-            }],
+            vec![],
+            vec![],
+            vec![
+                DecisionDecl {
+                    id: "dec1".into(),
+                    time: Stamp::new(100),
+                    feature_cutoff: Some(Stamp::new(100)),
+                    features: vec!["ghost".into()],
+                    model: None,
+                },
+                DecisionDecl {
+                    id: "dec1".into(),
+                    time: Stamp::new(100),
+                    feature_cutoff: Some(Stamp::new(100)),
+                    features: vec!["ghost".into()],
+                    model: None,
+                },
+            ],
             CmpPolicy::Strict,
         );
-        assert_eq!(StructuralDetector::detect_l10(&manifest, None).len(), 2);
+        assert_eq!(StructuralDetector::detect_l3(&manifest, None).len(), 2);
         let all = StructuralDetector::run_checks(&manifest, None);
-        let l10: Vec<_> = all.iter().filter(|f| f.class == "L10").collect();
-        assert_eq!(l10.len(), 1, "expected one deduped L10, got {:?}", l10);
-        assert_eq!(l10[0].verdict, Verdict::Violation);
+        let l3: Vec<_> = all.iter().filter(|f| f.class == "L3").collect();
+        assert_eq!(l3.len(), 1, "expected one deduped L3, got {:?}", l3);
+        assert_eq!(l3[0].verdict, Verdict::Indeterminate);
 
         let mut keys = HashSet::new();
         for f in &all {
@@ -2218,7 +2189,7 @@ mod tests {
         let actual = StructuralDetector::run_checks(&manifest, Some(&store));
         assert_eq!(actual, expected);
 
-        for class in ["L1", "L2", "L3", "L5", "L6", "L7", "L8", "L10"] {
+        for class in ["L1", "L2", "L3", "L5", "L6", "L7", "L8"] {
             assert!(
                 actual.iter().any(|f| f.class == class),
                 "rich manifest should emit {}, got {:?}",
@@ -2226,6 +2197,9 @@ mod tests {
                 actual
             );
         }
+        // L10 is not implemented; detect_l10 always returns no findings.
+        assert!(StructuralDetector::detect_l10(&manifest, Some(&store)).is_empty());
+        assert!(!actual.iter().any(|f| f.class == "L10"));
     }
 
     #[test]
@@ -2339,6 +2313,7 @@ mod tests {
                 } else {
                     None
                 },
+                value: None,
                 availability: tlb_manifest::Availability {
                     earliest: pick_opt_stamp(rng),
                     latest: pick_opt_stamp(rng),
@@ -2544,6 +2519,6 @@ mod tests {
             let key = (f.class.clone(), f.verdict, f.decision_id.clone());
             assert!(keys.insert(key), "duplicate finding: {:?}", f);
         }
-        assert_eq!(findings.len(), 201, "unexpected findings: {:?}", findings);
+        assert_eq!(findings.len(), 200, "unexpected findings: {:?}", findings);
     }
 }

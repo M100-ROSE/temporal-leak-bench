@@ -142,14 +142,22 @@ fn f2_l9_protocol_log_fixtures() {
 
 #[test]
 fn f2_l10_fixtures() {
-    let (code, _) = run("l10_clean.json", &[], "l10_clean");
+    // L10 is not implemented: no L10 finding is ever emitted. The fixtures
+    // exercise the existing L3 semantics for non-derive/unknown intervals.
+    let (code, report) = run("l10_clean.json", &[], "l10_clean");
     assert_eq!(code, 0, "l10_clean should PASS");
+    assert!(!has_finding(&report, "L10", "Violation"));
+    assert!(!has_finding(&report, "L10", "Indeterminate"));
 
     let (code, report) = run("l10_positive.json", &[], "l10_positive");
     assert_eq!(code, 2, "l10_positive should fail");
-    assert!(has_finding(&report, "L10", "Violation"));
+    assert!(has_finding(&report, "L3", "Indeterminate"));
+    assert!(!has_finding(&report, "L10", "Violation"));
+    assert!(!has_finding(&report, "L10", "Indeterminate"));
 
     let (code, report) = run("l10_ambiguous.json", &[], "l10_ambiguous");
     assert_eq!(code, 2, "l10_ambiguous should be not-verified");
-    assert!(has_finding(&report, "L10", "Indeterminate"));
+    assert!(has_finding(&report, "L3", "Indeterminate"));
+    assert!(!has_finding(&report, "L10", "Violation"));
+    assert!(!has_finding(&report, "L10", "Indeterminate"));
 }

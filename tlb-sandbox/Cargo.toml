@@ -10,5 +10,8 @@ tlb-manifest = { path = "../tlb-manifest" }
 tlb-lineage = { path = "../tlb-lineage" }
 tlb-detect = { path = "../tlb-detect" }
 
+[dev-dependencies]
+serde_json = "1"
+
 [lints]
 workspace = true

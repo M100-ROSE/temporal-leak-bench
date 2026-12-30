@@ -47,7 +47,7 @@
       "id": "dec1",
       "time": 100,
       "feature_cutoff": 100,
-      "features": []
+      "features": ["lookup1"]
     }
   ]
 }
