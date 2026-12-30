@@ -38,53 +38,91 @@ impl Lineage {
         }
 
         // Operators: process in topological order so intervals propagate correctly
-        // regardless of declaration order. Only Derive kind contributes an interval.
+        // regardless of declaration order. Only Derive kind contributes an interval;
+        // Fit with a non-empty scope exposes a synthetic `<fit_id>::param` interval,
+        // and Transform resolves only when it consumes such a parameter (directly or
+        // transitively through other transforms).
         {
             let ordered = Lineage::topological_order(&manifest.operators);
-            for op in ordered {
-                // Skip non-Derive operators – they have no defined interval.
-                if op.kind != OperatorKind::Derive {
-                    continue;
-                }
+            let mut fit_params: HashSet<String> = HashSet::new();
+            let mut transform_dependents: HashSet<String> = HashSet::new();
+
+            let hull_of = |inputs: &[String],
+                           map: &HashMap<String, Interval>,
+                           fit_params: &HashSet<String>,
+                           use_fit_param: bool|
+             -> Interval {
                 let mut cur_lo = Ext::PosInf;
                 let mut cur_hi = Ext::NegInf;
-                let mut unknown = false;
-
-                for input in &op.inputs {
-                    if let Some(interval) = map.get(input) {
-                        match interval {
-                            Interval::Unknown => {
-                                unknown = true;
-                                break;
+                for input in inputs {
+                    let interval = if use_fit_param && fit_params.contains(input) {
+                        map.get(&format!("{}::param", input))
+                    } else {
+                        map.get(input)
+                    };
+                    let Some(interval) = interval else {
+                        return Interval::Unknown;
+                    };
+                    match interval {
+                        Interval::Unknown => return Interval::Unknown,
+                        Interval::Never | Interval::Always => continue,
+                        Interval::Closed { lo, hi } => {
+                            if lo.cmp(&cur_lo) == Ordering::Less {
+                                cur_lo = *lo;
                             }
-                            Interval::Never | Interval::Always => {
-                                continue;
-                            }
-                            Interval::Closed { lo, hi } => {
-                                if lo.cmp(&cur_lo) == Ordering::Less {
-                                    cur_lo = *lo;
-                                }
-                                if hi.cmp(&cur_hi) == Ordering::Greater {
-                                    cur_hi = *hi;
-                                }
+                            if hi.cmp(&cur_hi) == Ordering::Greater {
+                                cur_hi = *hi;
                             }
                         }
-                    } else {
-                        unknown = true;
-                        break;
                     }
                 }
-
-                if unknown || cur_lo.cmp(&cur_hi) == Ordering::Greater {
-                    map.insert(op.id.clone(), Interval::Unknown);
+                if cur_lo.cmp(&cur_hi) == Ordering::Greater {
+                    Interval::Unknown
                 } else {
-                    map.insert(
-                        op.id.clone(),
-                        Interval::Closed {
-                            lo: cur_lo,
-                            hi: cur_hi,
-                        },
-                    );
+                    Interval::Closed {
+                        lo: cur_lo,
+                        hi: cur_hi,
+                    }
+                }
+            };
+
+            for op in ordered {
+                match op.kind {
+                    OperatorKind::Derive => {
+                        let interval = hull_of(&op.inputs, &map, &fit_params, false);
+                        map.insert(op.id.clone(), interval);
+                    }
+                    OperatorKind::Fit => {
+                        if op.inputs.is_empty() {
+                            continue;
+                        }
+                        let mut interval = hull_of(&op.inputs, &map, &fit_params, false);
+                        if let (Some(closed_at), Interval::Closed { lo, hi }) =
+                            (op.closed_at, interval)
+                        {
+                            let closed = Ext::Finite(closed_at);
+                            let hi = if hi.cmp(&closed) == Ordering::Less {
+                                closed
+                            } else {
+                                hi
+                            };
+                            interval = Interval::Closed { lo, hi };
+                        }
+                        fit_params.insert(op.id.clone());
+                        map.insert(format!("{}::param", op.id), interval);
+                    }
+                    OperatorKind::Transform => {
+                        let uses_fit = op.inputs.iter().any(|input| {
+                            fit_params.contains(input) || transform_dependents.contains(input)
+                        });
+                        if !uses_fit {
+                            continue;
+                        }
+                        transform_dependents.insert(op.id.clone());
+                        let interval = hull_of(&op.inputs, &map, &fit_params, true);
+                        map.insert(op.id.clone(), interval);
+                    }
+                    _ => {}
                 }
             }
         }

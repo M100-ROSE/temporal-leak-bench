@@ -18,37 +18,39 @@ Se não for possível provar que a condição vale, o resultado **não é PASS**
 
 ## Classes estruturais (F1)
 
-- **L1** — feature cuja disponibilidade (`latest`, já limitado por `feature_cutoff`
+- **L1** - feature cuja disponibilidade (`latest`, já limitado por `feature_cutoff`
   quando existir) não respeita a política de comparação no instante da decisão.
-- **L2** — modelo: `fit_completion` anterior ao `latest` das entradas (inconsistente),
+- **L2** - modelo: `fit_completion` anterior ao `latest` das entradas (inconsistente),
   `deployed` ausente, `deployed` antes do fim do treino, `fit_completion`/`deployed`
   não respeitando o instante da decisão, ou modelo treinado/implantado depois da decisão.
-- **L6** — rótulo (declarado por campo na fonte via `role: "label"`, nunca pelo nome)
+- **L6** - rótulo (declarado por campo na fonte via `role: "label"`, nunca pelo nome)
   usado como feature, direta ou indiretamente via operadores.
 
 ## Classes estruturais (F2)
 
-- **L3** — disponibilidade de feature em cenário de normalização contaminada:
+- **L3** - disponibilidade de feature em cenário de normalização contaminada:
   intervalo fechado com limite superior que viola a política ou o
-  `feature_cutoff` → `Violation`; intervalo ausente/desconhecido →
+  `feature_cutoff` -> `Violation`; intervalo ausente/desconhecido ->
   `Indeterminate` (nunca CertifiedSafe).
-- **L5** — vintages/revisões (invariante I5). Séries revisáveis são declaradas em
+- **L5** - vintages/revisões (invariante I5). Séries revisáveis são declaradas em
   `manifest.vintages`. Para cada decisão que referencia uma série revisável:
   se a revisão de maior `release_time` cujo intervalo cobre `t` foi liberada
-  depois do deadline (`feature_cutoff` ou `time`) → `StructuralProof`; cadeia
-  ausente ou sem revisão cobrindo `t` → `Indeterminate` (nunca CertifiedSafe).
-- **L7** — rótulo consumido como feature: disponibilidade viola a política →
-  `Violation`; intervalo do rótulo desconhecido → `Indeterminate`.
-- **L8** — entrada de modelo com limite superior após o instante da decisão →
-  `Violation`; entrada sem intervalo resolvível → `Indeterminate`.
-- **L9** — auditoria de protocolo experimental: cruza decisões com o
+  depois do deadline (`feature_cutoff` ou `time`) -> `StructuralProof`; cadeia
+  ausente ou sem revisão cobrindo `t` -> `Indeterminate` (nunca CertifiedSafe).
+- **L7** - rótulo consumido como feature: disponibilidade viola a política ->
+  `Violation`; intervalo do rótulo desconhecido -> `Indeterminate`.
+- **L8** - entrada de modelo com limite superior após o instante da decisão ->
+  `Violation`; entrada sem intervalo resolvível -> `Indeterminate`.
+- **L9** - auditoria de protocolo experimental: cruza decisões com o
   `ProtocolLog` (jsonl). Evento de fit/deploy depois da decisão ou deploy antes
-  do fit → `Violation`; eventos ausentes para o modelo → `Indeterminate`.
-- **L10** — **NÃO implementada**. A quantidade de entradas de um operador não
-  é usada como heurística e `detect_l10` sempre retorna vazio; não há heurística
-  substituta. Operadores `Conditional`, `Fit`, `Window`, `Opaque` etc. cujo
-  intervalo não é resolvível já são sinalizados por L3 como `Indeterminate`
-  quando uma decisão depende deles (direta ou indiretamente), sem L1 `FAIL`.
+  do fit -> `Violation`; eventos ausentes para o modelo -> `Indeterminate`.
+- **L10** - implementada por evidência quando `--evidence DIR` fornece bundle
+  verificado; cada lookup declara `strict_as_of` ou `latest_wins`. `strict_as_of`
+  só considera fatos com `release_time <= deadline` (senão `Indeterminate`);
+  `latest_wins` escolhe o maior `release_time` e dá `Violation` se
+  `> deadline` (senão limpo). Sem lookup declarado para a feature, L10 não
+  emite nada; não usa contagem de entradas. Fixtures sem evidência exercitam a
+  semântica L3.
 
 ## Vintages e revisões (F2)
 
@@ -62,7 +64,7 @@ store vazio (L5 `Indeterminate`). `tlb-protocol` carrega logs de protocolo em
 JSON Lines com eventos tipados (`data_release`, `model_fit`, `model_deploy`,
 `decision`, `label_release`, `other`).
 
-## Propagação de rótulos (testada)
+## Propagaçao de rótulos (testada)
 
 Um valor derivado herda a marca de rótulo (`role: "label"`) de qualquer entrada
 transitiva via operadores. Uma fonte marcada como rótulo não pode ser usada como
@@ -115,13 +117,13 @@ assinatura ou importação é rejeitada.
 
 Classificação de cada chamada a `read`:
 
-- índice inválido ou fonte não declarada para a decisão → `Undeclared`. As
+- índice inválido ou fonte não declarada para a decisão -> `Undeclared`. As
   fontes declaradas incluem `decision.features` e as sources alcançadas
   transitivamente pelos `inputs` de operadores referenciados nas features
   (qualquer `kind`, com tratamento de ciclos);
 - fonte declarada que falha em `verify_feature_availability` (política
-  strict/weak e `feature_cutoff`, mesma regra da F1) → `Unavailable`;
-- caso contrário → `Allowed`.
+  strict/weak e `feature_cutoff`, mesma regra da F1) -> `Unavailable`;
+- caso contrário -> `Allowed`.
 
 Qualquer acesso com status diferente de `Allowed` é vazamento. O relatório
 continua válido mesmo que o módulo ignore a recusa (sentinel `i64::MIN` no
@@ -179,27 +181,68 @@ e `tlb-cli/tests/f3_bug_null_model.rs`.
   vazia, sem módulos WAT:
   `tlb-cli/tests/e1_pending.rs::experiments_normalizacao_has_six_prices_rule_empty_table_and_no_wat`.
 
+## Evidência endereçada por conteúdo
+
+- Bundle em `<root>/<sha256>/` com `chain.json` canônico compacto
+  (`schema_version`, `entries` com `path`/`sha256`/`prev_hash`/`entry_hash`
+  encadeados por SHA-256 e `lookups`).
+- Arquivos planos dentro do bundle (subdiretórios rejeitados); o basename do
+  diretório deve ser exatamente o endereço SHA-256 de `chain.json`.
+- `chain.json` em forma canônica detecta alteração de 1 byte (nova linha ou
+  payload); `verify_bundle` rejeita arquivo faltando/extra, path inseguro e
+  alteração de byte.
+- Comando offline: `tlb-cli verify-evidence <DIR>` — sucesso imprime
+  `Evidence OK: <address>` e sai 0; erro imprime
+  `Evidence verification failed: ...` e sai 1.
+- No `audit`, a flag `--evidence DIR` verifica o bundle antes dos detectores;
+  falha com código 1 e sem gerar relatório se inválido; instala a evidência no
+  `DatasetStore`.
+- Cada lookup declara `strict_as_of` ou `latest_wins`. `strict_as_of` só USA
+  fatos com `release_time <= deadline` (senão `Indeterminate`); `latest_wins`
+  usa o maior `release_time` e dá `Violation` se `> deadline` (senão limpo).
+  Contagem de entradas nunca é usada como heurística.
+- Sem lookup declarado para a feature, L10 não emite nada; preserva fixtures que
+  não usam evidência.
+
+## Fit com escopo declarado
+
+- `kind: "fit"` com `inputs` não vazio (escopo) gera o parâmetro sintético
+  `<id>::param` no grafo de linhagem: hull dos inputs, com `hi` ampliado por
+  `closed_at` quando presente.
+- `kind: "transform"` que consome esse parâmetro direta ou transitivamente via
+  transforms tem intervalo resolvido.
+- `fit` sem inputs e outros consumos continuam não resolvidos (L3 `Indeterminate`).
+- Se `closed_at` existir e algum input do escopo tiver `hi` finito maior que
+  `closed_at`, o parâmetro está contaminado por dado tardio; toda decisão que
+  depende do transform recebe `L1 Violation`, mesmo que o instante da decisão
+  seja depois do dado.
+
 ## CLI (testado)
 
 ```
-tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--wasm FILE] [--wasm-function NAME]
+tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--evidence DIR] [--wasm FILE] [--wasm-function NAME]
+tlb-cli verify-evidence <DIR>
 tlb-cli --help | -h
 tlb-cli --version
 ```
 
-- `--out DIR` — diretório de saída do `report.json` e do `report.md` (markdown
+- `--out DIR` - diretório de saída do `report.json` e do `report.md` (markdown
   com cabeçalho, resumo de findings e lista de findings).
-- `--vintages DIR` — diretório com cadeias `chain_<id>.json` (habilita L5).
-- `--protocol-log FILE` — log de protocolo jsonl (sobrepõe
+- `--vintages DIR` - diretório com cadeias `chain_<id>.json` (habilita L5).
+- `--protocol-log FILE` - log de protocolo jsonl (sobrepõe
   `manifest.protocol_log.path`; habilita L9).
-- `--wasm FILE` — opcional; executa o módulo WebAssembly/WAT para cada decisão
+- `--evidence DIR` - bundle de evidência verificado offline (habilita L10);
+  bundle inválido faz o CLI sair com código 1 sem gerar relatório.
+- `--wasm FILE` - opcional; executa o módulo WebAssembly/WAT para cada decisão
   do manifesto. Cada decisão com algum acesso `!= Allowed` gera um finding
   `WASM` com veredito `Violation` (ex.: `Finding WASM: FAIL (d1)`) e força
   saída 2.
-- `--wasm-function NAME` — opcional; nome da função exportada executada por
+- `--wasm-function NAME` - opcional; nome da função exportada executada por
   decisão (default `decide`). Exige `--wasm`.
-- `--help` / `-h` — imprime o usage no stdout e sai com código 0.
-- `--version` — imprime `tlb-cli <versão>` no stdout e sai com código 0.
+- `verify-evidence <DIR>` - verifica um bundle de evidência offline; sai 0
+  quando válido e 1 quando qualquer byte/arquivo estiver alterado.
+- `--help` / `-h` - imprime o usage no stdout e sai com código 0.
+- `--version` - imprime `tlb-cli <versão>` no stdout e sai com código 0.
 
 Exemplos:
 
@@ -207,6 +250,8 @@ Exemplos:
 tlb-cli audit fixtures/refpipes/clean_ok.json --wasm fixtures/refpipes/wasm_read_source0.wat --out out
 tlb-cli audit fixtures/refpipes/l1_future.json --wasm fixtures/refpipes/wasm_ignore_refusal.wat --out out
 tlb-cli audit manifest.json --wasm policy.wat --wasm-function run --out out
+tlb-cli audit manifest.json --evidence bundle_dir --out out
+tlb-cli verify-evidence bundle_dir
 ```
 
 Comportamento dos códigos de saída ao usar `--wasm`: `0` quando o sandbox e os
@@ -226,12 +271,13 @@ Quando não há findings, nenhuma linha `Finding` é impressa.
 
 Códigos de saída:
 
-- `0` — PASS (ou `--help`/`-h`/`--version`)
-- `2` — vazamento ou não verificado (`Violation`, `StructuralProof` ou
+- `0` - PASS (ou `--help`/`-h`/`--version`)
+- `2` - vazamento ou não verificado (`Violation`, `StructuralProof` ou
   `Indeterminate`)
-- `1` — erro (manifesto inválido, arquivo inexistente, modelo inexistente,
+- `1` - erro (manifesto inválido, arquivo inexistente, modelo inexistente,
   manifesto sem decisões, cadeia `chain_*.json` inválida em `--vintages`,
-  flag duplicada, valor vazio para flag ou argumento não-UTF8, etc.)
+  bundle de evidência inválido em `--evidence`, flag duplicada, valor vazio
+  para flag ou argumento não-UTF8, etc.)
 
 ## Blindagem e desempenho
 
@@ -258,27 +304,27 @@ Códigos de saída:
 
 Localizadas em `fixtures/refpipes/`:
 
-- `clean_ok.json` — pipeline limpo que deve dar PASS.
-- `l1_future.json` — violação L1 (fonte futura).
-- `l2_future.json` — violação L2 (modelo futuro).
-- `l6_label.json` — violação L6 (rótulo usado como feature).
-- `l3_clean.json`, `l3_positive.json`, `l3_ambiguous.json` — L3.
+- `clean_ok.json` - pipeline limpo que deve dar PASS.
+- `l1_future.json` - violação L1 (fonte futura).
+- `l2_future.json` - violação L2 (modelo futuro).
+- `l6_label.json` - violação L6 (rótulo usado como feature).
+- `l3_clean.json`, `l3_positive.json`, `l3_ambiguous.json` - L3.
 - `l5_vintage_clean.json`, `l5_vintage_positive.json`,
   `l5_vintage_ambiguous.json` + `vintages/chain_clean_series.json`,
-  `vintages/chain_leak_series.json` — L5 (usar `--vintages fixtures/refpipes/vintages`).
-- `l7_clean.json`, `l7_positive.json`, `l7_ambiguous.json` — L7.
-- `l8_clean.json`, `l8_positive.json`, `l8_ambiguous.json` — L8.
+  `vintages/chain_leak_series.json` - L5 (usar `--vintages fixtures/refpipes/vintages`).
+- `l7_clean.json`, `l7_positive.json`, `l7_ambiguous.json` - L7.
+- `l8_clean.json`, `l8_positive.json`, `l8_ambiguous.json` - L8.
 - `l9_clean.json`, `l9_positive.json`, `l9_ambiguous.json` +
   `protocol_l9_clean.jsonl`, `protocol_l9_positive.jsonl`,
-  `protocol_l9_ambiguous.jsonl` — L9 (usar `--protocol-log`).
+  `protocol_l9_ambiguous.jsonl` - L9 (usar `--protocol-log`).
 - `l10_clean.json` (derive com fonte a tempo, PASS), `l10_positive.json`
   (operador `conditional` usado como feature, L3 `Indeterminate`),
   `l10_ambiguous.json` (derive com uma fonte sem `availability`, feature
-  usada, L3 `Indeterminate`) — L10 não é implementada; esses fixtures exercitam
-  a semântica de L3 para operadores não-`derive`/desconhecidos.
-- `wasm_read_source0.wat` — módulo WASM que chama `read(0)` e devolve o
+  usada, L3 `Indeterminate`) - sem evidência, L10 não é emitida; com
+  `--evidence DIR` a L10 atua sobre os lookups declarados.
+- `wasm_read_source0.wat` - módulo WASM que chama `read(0)` e devolve o
   resultado (PASS com `clean_ok.json`).
-- `wasm_ignore_refusal.wat` — módulo WASM que ignora a recusa de `read(0)` e
+- `wasm_ignore_refusal.wat` - módulo WASM que ignora a recusa de `read(0)` e
   devolve `7` (saída 2 com `l1_future.json`, finding `WASM` para `dec1`).
 
 ## Execução de testes
@@ -287,16 +333,18 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (284 testes): 56 em `tlb-detect` (55 de lib + 1 em
-`tlb-detect/tests/e1_unimplemented_operator.rs`), 41 em `tlb-sandbox` (36 de
+Suíte atual (304 testes): 66 em `tlb-detect` (55 de lib + 1 em
+`tlb-detect/tests/e1_unimplemented_operator.rs` + 10 em
+`tlb-detect/tests/e2_fit_l10.rs`), 41 em `tlb-sandbox` (36 de
 lib + 1 em `tlb-sandbox/tests/e1_missing_value.rs` + 2 em
 `tlb-sandbox/tests/f3_host_values.rs` + 2 em
 `tlb-sandbox/tests/f3_feature_reachability.rs`), 21 em
-`tlb-lineage`, 14 em `tlb-assurance`, 22 em `tlb-protocol`, 11 em
-`tlb-dataset`, 22 em `tlb-core`, 10 em `tlb-contract`, 9 em `tlb-manifest`,
+`tlb-lineage`, 14 em `tlb-assurance`, 22 em `tlb-protocol`, 17 em
+`tlb-dataset` (11 de lib + 6 em `tlb-dataset/tests/e2_evidence.rs`), 22 em
+`tlb-core`, 10 em `tlb-contract`, 9 em `tlb-manifest`,
 10 em `tlb-report`, 8 em `tlb-refpipes`, 3 em `tlb-adversarial`, 7 em
 `tlb-bench`, 3 de lib em `tlb-cli`, 18 de CLI em
 `tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs`, 3 em
 `tlb-cli/tests/e1_pending.rs`, 6 em `tlb-cli/tests/f2_flags.rs`, 1 em
-`tlb-cli/tests/f3_bug_null_model.rs`, 10 em `tlb-cli/tests/f3_wasm_cli.rs` e
-4 em `tlb-cli/tests/f3_derive_many_sources.rs`.
+`tlb-cli/tests/f3_bug_null_model.rs`, 10 em `tlb-cli/tests/f3_wasm_cli.rs`,
+4 em `tlb-cli/tests/f3_derive_many_sources.rs` e 4 em `tlb-cli/tests/e2_cli.rs`.

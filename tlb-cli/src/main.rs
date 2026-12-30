@@ -60,6 +60,23 @@ fn main() {
         }
     }
 
+    if args_len >= 2 && args[1] == "verify-evidence" {
+        if args_len != 3 || args[2].is_empty() {
+            eprintln!("{}", tlb_cli::usage_line());
+            process::exit(1);
+        }
+        match tlb_dataset::evidence::verify_bundle(Path::new(&args[2])) {
+            Ok(bundle) => {
+                println!("Evidence OK: {}", bundle.address);
+                process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("Evidence verification failed: {}", e);
+                process::exit(1);
+            }
+        }
+    }
+
     if args_len < 3 || args[1] != "audit" {
         eprintln!("{}", tlb_cli::usage_line());
         process::exit(1);
@@ -70,6 +87,8 @@ fn main() {
     let mut into_out = false;
     let mut vintages_dir: Option<String> = None;
     let mut into_vintages = false;
+    let mut evidence_dir: Option<String> = None;
+    let mut into_evidence = false;
     let mut protocol_log_path: Option<String> = None;
     let mut into_protocol_log = false;
     let mut wasm_path: Option<String> = None;
@@ -112,6 +131,23 @@ fn main() {
                     process::exit(1);
                 }
                 vintages_dir = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--evidence" => {
+                if into_evidence {
+                    eprintln!("Error: duplicate argument '--evidence'");
+                    process::exit(1);
+                }
+                into_evidence = true;
+                if i + 1 >= args_len {
+                    eprintln!("Error: '--evidence' requires a directory argument");
+                    process::exit(1);
+                }
+                if args[i + 1].is_empty() {
+                    eprintln!("Error: '--evidence' requires a non-empty argument");
+                    process::exit(1);
+                }
+                evidence_dir = Some(args[i + 1].clone());
                 i += 2;
             }
             "--protocol-log" => {
@@ -195,8 +231,20 @@ fn main() {
         process::exit(1);
     }
 
+    // Verify the evidence bundle (if any) before running any detector.
+    let verified_evidence = match &evidence_dir {
+        Some(dir) => match tlb_dataset::evidence::verify_bundle(Path::new(dir)) {
+            Ok(bundle) => Some(bundle),
+            Err(e) => {
+                eprintln!("Evidence verification failed: {}", e);
+                process::exit(1);
+            }
+        },
+        None => None,
+    };
+
     // Load vintage chains when --vintages DIR is provided.
-    let dataset_store = match &vintages_dir {
+    let mut dataset_store = match &vintages_dir {
         Some(dir) => match tlb_dataset::DatasetStore::load_from_dir(dir) {
             Ok(store) => Some(store),
             Err(e) => {
@@ -206,6 +254,12 @@ fn main() {
         },
         None => None,
     };
+
+    if let Some(bundle) = verified_evidence {
+        dataset_store
+            .get_or_insert_with(tlb_dataset::DatasetStore::new)
+            .set_evidence(bundle.evidence);
+    }
 
     let mut findings =
         tlb_detect::StructuralDetector::run_checks(&manifest, dataset_store.as_ref());

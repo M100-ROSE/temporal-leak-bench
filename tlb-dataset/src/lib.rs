@@ -3,6 +3,10 @@ use std::fs;
 
 use tlb_core::{read_text_limited, write_text_atomic, Vintage, VintageChain};
 
+pub mod evidence;
+
+use evidence::EvidenceData;
+
 const MAX_CHAIN_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Valida o id de uma cadeia usado como nome de arquivo `chain_<id>.json`.
@@ -20,13 +24,23 @@ fn validate_chain_id(id: &str) -> Result<(), String> {
 
 pub struct DatasetStore {
     chains: BTreeMap<String, VintageChain>,
+    evidence: EvidenceData,
 }
 
 impl DatasetStore {
     pub fn new() -> Self {
         DatasetStore {
             chains: BTreeMap::new(),
+            evidence: EvidenceData::new(),
         }
+    }
+
+    pub fn set_evidence(&mut self, evidence: EvidenceData) {
+        self.evidence = evidence;
+    }
+
+    pub fn evidence(&self) -> &EvidenceData {
+        &self.evidence
     }
 
     pub fn add_chain(&mut self, source_id: String, chain: VintageChain) {

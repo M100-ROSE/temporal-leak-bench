@@ -125,11 +125,78 @@ impl StructuralDetector {
         Self
     }
 
+    /// Operators whose interval depends on a fit parameter contaminated by data
+    /// that arrived after the fit closed (`input hi > closed_at`).
+    ///
+    /// A fit is contaminated when it has non-empty `inputs`, `closed_at = Some(t)`
+    /// and any scoped input has a finite upper bound greater than `t`. The
+    /// contamination propagates to every `Transform` that consumes it directly
+    /// or transitively through other transforms.
+    fn contaminated_fit_dependents(manifest: &PipelineManifest) -> HashSet<String> {
+        let intervals = Lineage::compute_intervals(manifest);
+        let mut contaminated: HashSet<String> = HashSet::new();
+        for op in &manifest.operators {
+            if op.kind != tlb_manifest::OperatorKind::Fit || op.inputs.is_empty() {
+                continue;
+            }
+            let Some(closed_at) = op.closed_at else {
+                continue;
+            };
+            let late = op.inputs.iter().any(|input| {
+                matches!(
+                    intervals.get(input),
+                    Some(Interval::Closed {
+                        hi: Ext::Finite(h),
+                        ..
+                    }) if h.0 > closed_at.0
+                )
+            });
+            if late {
+                contaminated.insert(op.id.clone());
+            }
+        }
+        if contaminated.is_empty() {
+            return contaminated;
+        }
+
+        // Propagate to transforms that consume contaminated fit operands.
+        loop {
+            let mut changed = false;
+            for op in &manifest.operators {
+                if op.kind != tlb_manifest::OperatorKind::Transform {
+                    continue;
+                }
+                if contaminated.contains(&op.id) {
+                    continue;
+                }
+                if op.inputs.iter().any(|input| contaminated.contains(input)) {
+                    contaminated.insert(op.id.clone());
+                    changed = true;
+                }
+            }
+            if !changed {
+                break;
+            }
+        }
+        // Only transforms are reported as decision features; fits themselves
+        // are not transformed (fit ids stay unresolved/Indeterminate).
+        contaminated
+            .into_iter()
+            .filter(|id| {
+                manifest
+                    .operators
+                    .iter()
+                    .any(|op| op.id == *id && op.kind == tlb_manifest::OperatorKind::Transform)
+            })
+            .collect()
+    }
+
     fn detect_l1_with(
         manifest: &PipelineManifest,
         intervals: &HashMap<String, Interval>,
     ) -> Vec<Finding> {
         let mut findings = Vec::new();
+        let contaminated = Self::contaminated_fit_dependents(manifest);
 
         for decision in &manifest.decisions {
             let decision_time = decision.time.0;
@@ -137,6 +204,14 @@ impl StructuralDetector {
             let policy = manifest.task.comparison;
 
             for feature in &decision.features {
+                if contaminated.contains(feature.as_str()) {
+                    findings.push(Finding {
+                        class: "L1".to_string(),
+                        verdict: Verdict::Violation,
+                        decision_id: Some(decision.id.clone()),
+                    });
+                    break;
+                }
                 let finite_upper = matches!(
                     intervals.get(feature),
                     Some(Interval::Closed {
@@ -643,19 +718,81 @@ impl StructuralDetector {
         Self::detect_l8_with(manifest, &intervals, &models)
     }
 
-    /// L10 is NOT implemented. Input count is not a heuristic: operators whose
-    /// interval cannot be resolved (Conditional, Fit, Window, Opaque, ...) are
-    /// already flagged by L3 as `Indeterminate` when a decision depends on them.
-    /// This detector always returns no findings.
-    fn detect_l10_with(_manifest: &PipelineManifest) -> Vec<Finding> {
-        Vec::new()
+    /// L10: evidence-backed lookups per decision feature.
+    ///
+    /// Without a dataset store or without any declared evidence lookup, L10
+    /// emits nothing (preserving fixtures that do not use evidence). Entry
+    /// counts are never used as a heuristic: each lookup is evaluated from
+    /// its facts against the decision deadline (`feature_cutoff`, else `time`).
+    fn detect_l10_with(
+        manifest: &PipelineManifest,
+        dataset_store: Option<&DatasetStore>,
+    ) -> Vec<Finding> {
+        let Some(store) = dataset_store else {
+            return Vec::new();
+        };
+        if store.evidence().is_empty() {
+            return Vec::new();
+        }
+
+        let mut findings = Vec::new();
+        for decision in &manifest.decisions {
+            let deadline = decision
+                .feature_cutoff
+                .map(|c| c.0)
+                .unwrap_or(decision.time.0);
+            for feature in &decision.features {
+                let lookups = store.evidence().lookups_for(feature);
+                if lookups.is_empty() {
+                    continue;
+                }
+                let mut worst: Option<Verdict> = None;
+                for lookup in lookups {
+                    let verdict = match lookup.policy {
+                        tlb_dataset::evidence::LookupPolicy::StrictAsOf => {
+                            if lookup.facts.iter().any(|f| f.release_time <= deadline) {
+                                None
+                            } else {
+                                Some(Verdict::Indeterminate)
+                            }
+                        }
+                        tlb_dataset::evidence::LookupPolicy::LatestWins => {
+                            match lookup.facts.iter().map(|f| f.release_time).max() {
+                                None => Some(Verdict::Indeterminate),
+                                Some(latest) if latest > deadline => Some(Verdict::Violation),
+                                Some(_) => None,
+                            }
+                        }
+                    };
+                    if let Some(v) = verdict {
+                        let rank = |verdict: Verdict| match verdict {
+                            Verdict::Violation => 3,
+                            Verdict::StructuralProof => 2,
+                            Verdict::Indeterminate => 1,
+                            Verdict::CertifiedSafe => 0,
+                        };
+                        if worst.map(|w| rank(v) > rank(w)).unwrap_or(true) {
+                            worst = Some(v);
+                        }
+                    }
+                }
+                if let Some(verdict) = worst {
+                    findings.push(Finding {
+                        class: "L10".to_string(),
+                        verdict,
+                        decision_id: Some(decision.id.clone()),
+                    });
+                }
+            }
+        }
+        findings
     }
 
     pub fn detect_l10(
         manifest: &PipelineManifest,
-        _dataset_store: Option<&DatasetStore>,
+        dataset_store: Option<&DatasetStore>,
     ) -> Vec<Finding> {
-        Self::detect_l10_with(manifest)
+        Self::detect_l10_with(manifest, dataset_store)
     }
 
     /// Stub for L9 – no specific logic required; returns empty.
@@ -687,7 +824,7 @@ impl StructuralDetector {
         results.extend(Self::detect_l6_with(manifest, &labels));
         results.extend(Self::detect_l7_with(manifest, &intervals, &labels));
         results.extend(Self::detect_l8_with(manifest, &intervals, &models));
-        results.extend(Self::detect_l10_with(manifest));
+        results.extend(Self::detect_l10_with(manifest, dataset_store));
         if dataset_store.is_some() {
             results.extend(Self::detect_l9(manifest));
         }

@@ -28,7 +28,7 @@ concluída quando o teste indicado existe e passa.
 
 ## F2 — Classes estruturais L3, L5, L7, L8, L9 e L10 + evidências
 
-**Status: parcial.**
+**Status: feito.**
 
 Já implementado e testado:
 
@@ -40,18 +40,16 @@ Já implementado e testado:
   `tlb-detect::tests::l5_clean_chain_has_no_findings`.
 - **L9** (log de protocolo): `tlb-cli/tests/f2_flags.rs::f2_l9_protocol_log_fixtures`
   e testes de `tlb-protocol`.
-- `tlb-cli/tests/f2_flags.rs::f2_l10_fixtures` apenas comprova que **não há**
-  finding L10 e que o comportamento atual de operadores sem intervalo é L3
-  `Indeterminate`.
-
-Pendente (Etapa 2):
-
-- **L10** não implementada: hoje não há lookup por evidência com
-  `strict_as_of` ou `latest_wins`; `detect_l10` retorna vazio.
-- Evidência endereçada por conteúdo com `chain.json` encadeado por hash e
-  comando de verificação offline/byte alterado detectado.
-- Operador `fit` com escopo declarado gerando parâmetros no grafo de toda
-  transformação que os usa; parâmetro ajustado com dado tardio deve reprovar.
+- **L10** (lookup por evidência): implementada com evidência endereçada por
+  conteúdo (`chain.json` encadeado por SHA-256, bundle plano em
+  `<root>/<address>/`), políticas `strict_as_of` e `latest_wins`. Testes:
+  `tlb-dataset/tests/e2_evidence.rs` (6 testes: bundle criação/validação,
+  lookup, contaminação L1), `tlb-detect/tests/e2_fit_l10.rs` (10 testes: fit
+  com escopo, L10 por evidência, `strict_as_of`/`latest_wins`,
+  contaminação `closed_at`), `tlb-cli/tests/e2_cli.rs` (4 testes:
+  `verify-evidence`, `--evidence` no audit, bundle inválido falha sem relatório).
+- CLI: `verify-evidence <DIR>` (0/`Evidence OK` ou 1/`Evidence verification failed`);
+  `audit --evidence DIR` (verifica antes dos detectores; inválido => 1 sem relatório).
 
 ## F3 — Execução isolada e testemunhos
 
