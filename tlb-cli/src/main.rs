@@ -1,7 +1,37 @@
 use std::env;
+use std::io::Read;
 use std::path::Path;
 use std::process;
 use tlb_core::Verdict;
+
+/// Maximum size (bytes) accepted for a WASM/WAT file passed via `--wasm`.
+const WASM_FILE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Reads a binary file up to `max_bytes`, rejecting oversized or unreadable files.
+fn read_bytes_limited(path: &str, max_bytes: u64) -> Result<Vec<u8>, String> {
+    let file =
+        std::fs::File::open(path).map_err(|e| format!("failed to read '{}': {}", path, e))?;
+    let metadata = file
+        .metadata()
+        .map_err(|e| format!("failed to read '{}': {}", path, e))?;
+    if metadata.len() > max_bytes {
+        return Err(format!(
+            "file '{}' exceeds limit of {} bytes",
+            path, max_bytes
+        ));
+    }
+    let mut buf = Vec::new();
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut buf)
+        .map_err(|e| format!("failed to read '{}': {}", path, e))?;
+    if buf.len() as u64 > max_bytes {
+        return Err(format!(
+            "file '{}' exceeds limit of {} bytes",
+            path, max_bytes
+        ));
+    }
+    Ok(buf)
+}
 
 fn main() {
     let args: Vec<String> = match env::args_os()
@@ -42,6 +72,10 @@ fn main() {
     let mut into_vintages = false;
     let mut protocol_log_path: Option<String> = None;
     let mut into_protocol_log = false;
+    let mut wasm_path: Option<String> = None;
+    let mut into_wasm = false;
+    let mut wasm_function: Option<String> = None;
+    let mut into_wasm_function = false;
 
     let mut i = 3;
     while i < args_len {
@@ -97,11 +131,50 @@ fn main() {
                 protocol_log_path = Some(args[i + 1].clone());
                 i += 2;
             }
+            "--wasm" => {
+                if into_wasm {
+                    eprintln!("Error: duplicate argument '--wasm'");
+                    process::exit(1);
+                }
+                into_wasm = true;
+                if i + 1 >= args_len {
+                    eprintln!("Error: '--wasm' requires a file argument");
+                    process::exit(1);
+                }
+                if args[i + 1].is_empty() {
+                    eprintln!("Error: '--wasm' requires a non-empty argument");
+                    process::exit(1);
+                }
+                wasm_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--wasm-function" => {
+                if into_wasm_function {
+                    eprintln!("Error: duplicate argument '--wasm-function'");
+                    process::exit(1);
+                }
+                into_wasm_function = true;
+                if i + 1 >= args_len {
+                    eprintln!("Error: '--wasm-function' requires a function name argument");
+                    process::exit(1);
+                }
+                if args[i + 1].is_empty() {
+                    eprintln!("Error: '--wasm-function' requires a non-empty argument");
+                    process::exit(1);
+                }
+                wasm_function = Some(args[i + 1].clone());
+                i += 2;
+            }
             other => {
                 eprintln!("Error: unknown argument '{}'", other);
                 process::exit(1);
             }
         }
+    }
+
+    if wasm_function.is_some() && wasm_path.is_none() {
+        eprintln!("Error: '--wasm-function' requires '--wasm'");
+        process::exit(1);
     }
 
     let manifest = match tlb_report::load_manifest(manifest_path) {
@@ -153,6 +226,47 @@ fn main() {
             Err(e) => {
                 eprintln!("Failed to load protocol log '{}': {}", path, e);
                 process::exit(1);
+            }
+        }
+    }
+
+    // Optional WASM sandbox audit (F3): runs the module once per decision against
+    // the manifest and records a `WASM` violation for every decision with a leak.
+    let sandbox_report = if let Some(path) = wasm_path.as_deref() {
+        let bytes = match read_bytes_limited(path, WASM_FILE_LIMIT_BYTES) {
+            Ok(b) => b,
+            Err(e) => {
+                eprintln!("Failed to read wasm file: {}", e);
+                process::exit(1);
+            }
+        };
+        let function = wasm_function
+            .as_deref()
+            .unwrap_or(tlb_sandbox::DEFAULT_FUNCTION);
+        match tlb_sandbox::Sandbox::new().audit_manifest_with_function(&manifest, &bytes, function)
+        {
+            Ok(report) => Some(report),
+            Err(e) => {
+                eprintln!("Sandbox error: {}", e);
+                process::exit(e.exit_code());
+            }
+        }
+    } else {
+        None
+    };
+
+    if let Some(sandbox_report) = sandbox_report {
+        for outcome in &sandbox_report.decisions {
+            let leaked = outcome
+                .accesses
+                .iter()
+                .any(|a| a.status != tlb_sandbox::AccessStatus::Allowed);
+            if leaked {
+                findings.push(tlb_core::Finding {
+                    class: "WASM".to_string(),
+                    verdict: Verdict::Violation,
+                    decision_id: Some(outcome.decision_id.clone()),
+                });
             }
         }
     }

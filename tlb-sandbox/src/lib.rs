@@ -1,8 +1,354 @@
-pub struct Sandbox;
+use std::collections::{HashMap, HashSet};
+use std::fmt;
+use std::sync::Arc;
+
+use tlb_core::Interval;
+use tlb_detect::verify_feature_availability;
+use tlb_lineage::Lineage;
+use tlb_manifest::{CmpPolicy, DecisionDecl, PipelineManifest};
+use wasmtime::{
+    Caller, Config, Engine, ExternType, Instance, Linker, Module, Store, StoreLimits,
+    StoreLimitsBuilder, Val, ValType,
+};
+
+/// Default exported entry point executed for each decision.
+pub const DEFAULT_FUNCTION: &str = "decide";
+
+/// Maximum fuel (roughly, instructions) available to a single decision execution.
+pub const FUEL_LIMIT: u64 = 1_000_000;
+
+/// Maximum linear memory (in bytes) a module instance may request or grow to.
+pub const MEMORY_LIMIT_BYTES: usize = 16 * 1024 * 1024;
+
+/// Error raised while loading or executing a sandboxed module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SandboxError {
+    Load(String),
+    Execution(String),
+}
+
+impl SandboxError {
+    pub fn exit_code(&self) -> i32 {
+        1
+    }
+}
+
+impl fmt::Display for SandboxError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            SandboxError::Load(msg) => write!(f, "sandbox load error: {}", msg),
+            SandboxError::Execution(msg) => write!(f, "sandbox execution error: {}", msg),
+        }
+    }
+}
+
+impl std::error::Error for SandboxError {}
+
+/// Classification of a `read(index)` call performed by a sandboxed module.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AccessStatus {
+    Allowed,
+    Unavailable,
+    Undeclared,
+}
+
+/// Record of one `read(index)` host call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AccessRecord {
+    pub index: i32,
+    pub source_id: Option<String>,
+    pub status: AccessStatus,
+}
+
+/// Result of executing the module for one decision.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionOutcome {
+    pub decision_id: String,
+    pub value: i32,
+    pub accesses: Vec<AccessRecord>,
+}
+
+/// Aggregated result of auditing a manifest with a sandboxed module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxReport {
+    pub decisions: Vec<DecisionOutcome>,
+}
+
+impl SandboxReport {
+    pub fn has_leaks(&self) -> bool {
+        self.decisions
+            .iter()
+            .any(|d| d.accesses.iter().any(|a| a.status != AccessStatus::Allowed))
+    }
+
+    pub fn exit_code(&self) -> i32 {
+        if self.has_leaks() {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub fn passed(&self) -> bool {
+        !self.has_leaks()
+    }
+
+    pub fn total_accesses(&self) -> usize {
+        self.decisions.iter().map(|d| d.accesses.len()).sum()
+    }
+}
+
+struct HostState {
+    sources: Vec<String>,
+    features: HashSet<String>,
+    decision_time: i128,
+    feature_cutoff: Option<i128>,
+    policy: CmpPolicy,
+    intervals: Arc<HashMap<String, Interval>>,
+    accesses: Vec<AccessRecord>,
+    limits: StoreLimits,
+}
+
+fn classify_access(state: &HostState, index: i32) -> (Option<String>, AccessStatus) {
+    let Ok(idx) = usize::try_from(index) else {
+        return (None, AccessStatus::Undeclared);
+    };
+    let Some(source_id) = state.sources.get(idx) else {
+        return (None, AccessStatus::Undeclared);
+    };
+    let status = if !state.features.contains(source_id.as_str()) {
+        AccessStatus::Undeclared
+    } else if verify_feature_availability(
+        &state.intervals,
+        source_id,
+        state.decision_time,
+        state.feature_cutoff,
+        state.policy,
+    ) {
+        AccessStatus::Allowed
+    } else {
+        AccessStatus::Unavailable
+    };
+    (Some(source_id.clone()), status)
+}
+
+fn host_read(mut caller: Caller<'_, HostState>, index: i32) -> i32 {
+    let state = caller.data_mut();
+    let (source_id, status) = classify_access(state, index);
+    state.accesses.push(AccessRecord {
+        index,
+        source_id,
+        status,
+    });
+    if status == AccessStatus::Allowed {
+        1
+    } else {
+        0
+    }
+}
+
+#[derive(Debug)]
+struct CompiledModule {
+    engine: Engine,
+    module: Module,
+    import_module: Option<String>,
+}
+
+/// Handle to a compiled WASM module whose imports were validated.
+#[derive(Clone, Debug)]
+pub struct SandboxModule {
+    inner: Arc<CompiledModule>,
+}
+
+impl SandboxModule {
+    pub fn audit_manifest(
+        &self,
+        manifest: &PipelineManifest,
+    ) -> Result<SandboxReport, SandboxError> {
+        self.audit_manifest_with_function(manifest, DEFAULT_FUNCTION)
+    }
+
+    pub fn audit_manifest_with_function(
+        &self,
+        manifest: &PipelineManifest,
+        function: &str,
+    ) -> Result<SandboxReport, SandboxError> {
+        let compiled = &self.inner;
+        // Compute lineage intervals once for the whole manifest.
+        let intervals = Arc::new(Lineage::compute_intervals(manifest));
+        let source_ids: Vec<String> = manifest.sources.iter().map(|s| s.id.clone()).collect();
+
+        let mut linker: Linker<HostState> = Linker::new(&compiled.engine);
+        if let Some(module_name) = &compiled.import_module {
+            linker
+                .func_wrap(module_name.as_str(), "read", host_read)
+                .map_err(|e| {
+                    SandboxError::Load(format!("failed to register host import 'read': {e}"))
+                })?;
+        }
+
+        let mut decisions = Vec::with_capacity(manifest.decisions.len());
+        for decision in &manifest.decisions {
+            let outcome = execute_decision(
+                compiled,
+                &linker,
+                manifest,
+                decision,
+                &intervals,
+                &source_ids,
+                function,
+            )?;
+            decisions.push(outcome);
+        }
+
+        Ok(SandboxReport { decisions })
+    }
+}
+
+fn execute_decision(
+    compiled: &CompiledModule,
+    linker: &Linker<HostState>,
+    manifest: &PipelineManifest,
+    decision: &DecisionDecl,
+    intervals: &Arc<HashMap<String, Interval>>,
+    source_ids: &[String],
+    function: &str,
+) -> Result<DecisionOutcome, SandboxError> {
+    // Fresh store/instance per decision: no global state survives across decisions.
+    let limits = StoreLimitsBuilder::new()
+        .memory_size(MEMORY_LIMIT_BYTES)
+        .build();
+    let state = HostState {
+        sources: source_ids.to_vec(),
+        features: decision.features.iter().cloned().collect(),
+        decision_time: decision.time.0,
+        feature_cutoff: decision.feature_cutoff.map(|c| c.0),
+        policy: manifest.task.comparison,
+        intervals: Arc::clone(intervals),
+        accesses: Vec::new(),
+        limits,
+    };
+    let mut store = Store::new(&compiled.engine, state);
+    store.set_fuel(FUEL_LIMIT).map_err(|e| {
+        SandboxError::Execution(format!(
+            "failed to set fuel for decision '{}': {e}",
+            decision.id
+        ))
+    })?;
+    store.limiter(|state| &mut state.limits);
+
+    let instance: Instance = linker
+        .instantiate(&mut store, &compiled.module)
+        .map_err(|e| {
+            SandboxError::Execution(format!(
+                "failed to instantiate module for decision '{}': {e}",
+                decision.id
+            ))
+        })?;
+
+    let func = instance.get_func(&mut store, function).ok_or_else(|| {
+        SandboxError::Execution(format!("exported function '{}' not found", function))
+    })?;
+    let ty = func.ty(&store);
+    let params: Vec<ValType> = ty.params().collect();
+    let results: Vec<ValType> = ty.results().collect();
+    if !params.is_empty() || results.len() > 1 || results.iter().any(|t| !matches!(t, ValType::I32))
+    {
+        return Err(SandboxError::Execution(format!(
+            "exported function '{}' must take no parameters and return nothing or i32",
+            function
+        )));
+    }
+
+    let value = if results.is_empty() {
+        func.call(&mut store, &[], &mut []).map_err(|e| {
+            SandboxError::Execution(format!(
+                "execution of '{function}' failed for decision '{}': {e}",
+                decision.id
+            ))
+        })?;
+        0
+    } else {
+        let mut out = [Val::I32(0)];
+        func.call(&mut store, &[], &mut out).map_err(|e| {
+            SandboxError::Execution(format!(
+                "execution of '{function}' failed for decision '{}': {e}",
+                decision.id
+            ))
+        })?;
+        match out[0] {
+            Val::I32(v) => v,
+            other => {
+                return Err(SandboxError::Execution(format!(
+                    "unexpected return value from '{function}': {other:?}"
+                )))
+            }
+        }
+    };
+
+    let accesses = store.data().accesses.clone();
+    Ok(DecisionOutcome {
+        decision_id: decision.id.clone(),
+        value,
+        accesses,
+    })
+}
+
+fn validate_imports(module: &Module) -> Result<Option<String>, SandboxError> {
+    let imports: Vec<_> = module.imports().collect();
+    if imports.is_empty() {
+        return Ok(None);
+    }
+    if imports.len() > 1 {
+        return Err(SandboxError::Load(format!(
+            "module may import at most the single host function 'read(i32) -> i32', found {} imports",
+            imports.len()
+        )));
+    }
+    let import = &imports[0];
+    if import.name() != "read" {
+        return Err(SandboxError::Load(format!(
+            "unsupported import '{}::{}': only 'read(i32) -> i32' is allowed",
+            import.module(),
+            import.name()
+        )));
+    }
+    match import.ty() {
+        ExternType::Func(func_ty) => {
+            let params: Vec<ValType> = func_ty.params().collect();
+            let results: Vec<ValType> = func_ty.results().collect();
+            if params.len() == 1
+                && matches!(params.first(), Some(ValType::I32))
+                && results.len() == 1
+                && matches!(results.first(), Some(ValType::I32))
+            {
+                Ok(Some(import.module().to_string()))
+            } else {
+                Err(SandboxError::Load(format!(
+                    "unsupported import '{}::read': expected signature (i32) -> i32",
+                    import.module()
+                )))
+            }
+        }
+        other => Err(SandboxError::Load(format!(
+            "unsupported import '{}::{}' of non-function type {:?}: only 'read(i32) -> i32' is allowed",
+            import.module(),
+            import.name(),
+            other
+        ))),
+    }
+}
+
+pub struct Sandbox {
+    engine: Engine,
+}
 
 impl Sandbox {
     pub fn new() -> Self {
-        Self
+        let mut config = Config::new();
+        config.consume_fuel(true);
+        let engine = Engine::new(&config).expect("failed to initialize wasmtime engine");
+        Self { engine }
     }
 
     pub fn execute<F>(&self, f: F) -> Result<String, String>
@@ -10,6 +356,37 @@ impl Sandbox {
         F: FnOnce() -> Result<String, String>,
     {
         f()
+    }
+
+    pub fn load_module(&self, wasm: impl AsRef<[u8]>) -> Result<SandboxModule, SandboxError> {
+        let module = Module::new(&self.engine, wasm)
+            .map_err(|e| SandboxError::Load(format!("failed to compile module: {e}")))?;
+        let import_module = validate_imports(&module)?;
+        Ok(SandboxModule {
+            inner: Arc::new(CompiledModule {
+                engine: self.engine.clone(),
+                module,
+                import_module,
+            }),
+        })
+    }
+
+    pub fn audit_manifest(
+        &self,
+        manifest: &PipelineManifest,
+        wasm: impl AsRef<[u8]>,
+    ) -> Result<SandboxReport, SandboxError> {
+        self.load_module(wasm)?.audit_manifest(manifest)
+    }
+
+    pub fn audit_manifest_with_function(
+        &self,
+        manifest: &PipelineManifest,
+        wasm: impl AsRef<[u8]>,
+        function: &str,
+    ) -> Result<SandboxReport, SandboxError> {
+        self.load_module(wasm)?
+            .audit_manifest_with_function(manifest, function)
     }
 }
 
@@ -22,6 +399,10 @@ impl Default for Sandbox {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tlb_core::Stamp;
+    use tlb_manifest::{
+        Availability, CmpPolicy, DecisionDecl, PipelineManifest, Preset, SourceDecl, TaskProfile,
+    };
 
     fn assert_default<T: Default>() {}
     fn default_instance<T: Default>() -> T {
@@ -59,5 +440,427 @@ mod tests {
         let sandbox = Sandbox::new();
         let result = sandbox.execute(|| Err("falha".to_string()));
         assert_eq!(result, Err("falha".to_string()));
+    }
+
+    // --- Helpers for F3 tests ---
+
+    fn make_manifest(
+        sources: Vec<(&str, Option<i128>, Option<i128>)>,
+        decisions: Vec<(&str, i128, Option<i128>, Vec<&str>)>,
+        policy: CmpPolicy,
+    ) -> PipelineManifest {
+        PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile {
+                preset: Preset::HistoricalReplay,
+                comparison: policy,
+            },
+            sources: sources
+                .into_iter()
+                .map(|(id, earliest, latest)| SourceDecl {
+                    id: id.to_string(),
+                    role: None,
+                    availability: Availability {
+                        earliest: earliest.map(Stamp::new),
+                        latest: latest.map(Stamp::new),
+                    },
+                })
+                .collect(),
+            operators: vec![],
+            models: vec![],
+            decisions: decisions
+                .into_iter()
+                .map(|(id, time, cutoff, features)| DecisionDecl {
+                    id: id.to_string(),
+                    time: Stamp::new(time),
+                    feature_cutoff: cutoff.map(Stamp::new),
+                    features: features.into_iter().map(String::from).collect(),
+                    model: None,
+                })
+                .collect(),
+            vintages: None,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
+        }
+    }
+
+    fn read_index_wasm(index: i32) -> String {
+        format!(
+            r#"(module
+                (import "env" "read" (func $read (param i32) (result i32)))
+                (func (export "decide") (result i32)
+                    (call $read (i32.const {index}))))"#
+        )
+    }
+
+    fn single_source_manifest(
+        earliest: Option<i128>,
+        latest: Option<i128>,
+        time: i128,
+        cutoff: Option<i128>,
+        policy: CmpPolicy,
+    ) -> PipelineManifest {
+        make_manifest(
+            vec![("src1", earliest, latest)],
+            vec![("dec1", time, cutoff, vec!["src1"])],
+            policy,
+        )
+    }
+
+    #[test]
+    fn fails_read_of_future_source() {
+        let sandbox = Sandbox::new();
+        let manifest =
+            single_source_manifest(Some(0), Some(200), 100, Some(100), CmpPolicy::Strict);
+        let report = sandbox
+            .audit_manifest(&manifest, read_index_wasm(0))
+            .expect("module should run");
+        assert_eq!(report.exit_code(), 2);
+        assert!(report.has_leaks());
+        assert!(!report.passed());
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.decision_id, "dec1");
+        assert_eq!(outcome.value, 0);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].index, 0);
+        assert_eq!(outcome.accesses[0].source_id.as_deref(), Some("src1"));
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
+    }
+
+    #[test]
+    fn fails_read_of_undeclared_source() {
+        let sandbox = Sandbox::new();
+        let manifest = make_manifest(
+            vec![("src1", Some(0), Some(50)), ("src2", Some(0), Some(50))],
+            vec![("dec1", 100, Some(100), vec!["src1"])],
+            CmpPolicy::Strict,
+        );
+        let report = sandbox
+            .audit_manifest(&manifest, read_index_wasm(1))
+            .expect("module should run");
+        assert_eq!(report.exit_code(), 2);
+        assert!(report.has_leaks());
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.value, 0);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].source_id.as_deref(), Some("src2"));
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Undeclared);
+    }
+
+    #[test]
+    fn fails_read_of_source_without_availability() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(None, None, 100, Some(100), CmpPolicy::Strict);
+        let report = sandbox
+            .audit_manifest(&manifest, read_index_wasm(0))
+            .expect("module should run");
+        assert_eq!(report.exit_code(), 2);
+        assert!(report.has_leaks());
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.value, 0);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].source_id.as_deref(), Some("src1"));
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
+    }
+
+    #[test]
+    fn ignored_refusal_still_records_leak_and_module_returns_normally() {
+        let sandbox = Sandbox::new();
+        let manifest =
+            single_source_manifest(Some(0), Some(200), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (import "env" "read" (func $read (param i32) (result i32)))
+            (func (export "decide") (result i32)
+                (drop (call $read (i32.const 0)))
+                (i32.const 7)))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.exit_code(), 2);
+        assert!(report.has_leaks());
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.value, 7);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
+    }
+
+    #[test]
+    fn clock_import_is_rejected_at_load() {
+        let sandbox = Sandbox::new();
+        let wasm = r#"(module
+            (import "env" "clock" (func $clock (result i64)))
+            (func (export "decide") (result i32) (i32.const 0)))"#;
+        let err = sandbox
+            .load_module(wasm)
+            .expect_err("clock import must fail");
+        assert!(matches!(err, SandboxError::Load(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let err = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect_err("clock import must fail");
+        assert!(matches!(err, SandboxError::Load(_)));
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn non_function_import_is_rejected_at_load() {
+        let sandbox = Sandbox::new();
+        let wasm = r#"(module
+            (import "env" "clock" (global $clock i64))
+            (func (export "decide") (result i32) (i32.const 0)))"#;
+        let err = sandbox
+            .load_module(wasm)
+            .expect_err("global import must fail");
+        assert!(matches!(err, SandboxError::Load(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn wrong_read_signature_is_rejected_at_load() {
+        let sandbox = Sandbox::new();
+        let wasm = r#"(module
+            (import "env" "read" (func $read (param i32 i32) (result i32)))
+            (func (export "decide") (result i32) (i32.const 0)))"#;
+        let err = sandbox
+            .load_module(wasm)
+            .expect_err("bad signature must fail");
+        assert!(matches!(err, SandboxError::Load(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn multiple_imports_are_rejected_at_load() {
+        let sandbox = Sandbox::new();
+        let wasm = r#"(module
+            (import "env" "read" (func $read (param i32) (result i32)))
+            (import "env" "read2" (func $read2 (param i32) (result i32)))
+            (func (export "decide") (result i32) (i32.const 0)))"#;
+        let err = sandbox
+            .load_module(wasm)
+            .expect_err("two imports must fail");
+        assert!(matches!(err, SandboxError::Load(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn infinite_loop_is_stopped_by_fuel() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (func (export "decide") (result i32)
+                (loop $l (br $l))
+                (i32.const 0)))"#;
+        let err = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect_err("infinite loop must fail");
+        assert!(matches!(err, SandboxError::Execution(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn read_of_available_source_passes() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let report = sandbox
+            .audit_manifest(&manifest, read_index_wasm(0))
+            .expect("module should run");
+        assert_eq!(report.exit_code(), 0);
+        assert!(!report.has_leaks());
+        assert!(report.passed());
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.value, 1);
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Allowed);
+        assert_eq!(outcome.accesses[0].source_id.as_deref(), Some("src1"));
+    }
+
+    #[test]
+    fn repeated_audit_is_deterministic() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = read_index_wasm(0);
+        let module = sandbox.load_module(&wasm).expect("valid module");
+        let first = module.audit_manifest(&manifest).expect("first run");
+        let second = module.audit_manifest(&manifest).expect("second run");
+        assert_eq!(first, second);
+        assert_eq!(first.decisions[0].value, 1);
+        assert_eq!(second.decisions[0].value, 1);
+        assert_eq!(first.decisions[0].accesses, second.decisions[0].accesses);
+        assert_eq!(first.exit_code(), 0);
+    }
+
+    #[test]
+    fn global_state_does_not_survive_between_decisions() {
+        let sandbox = Sandbox::new();
+        let manifest = make_manifest(
+            vec![("src1", Some(0), Some(50))],
+            vec![
+                ("d1", 100, Some(100), vec!["src1"]),
+                ("d2", 100, Some(100), vec!["src1"]),
+            ],
+            CmpPolicy::Strict,
+        );
+        let wasm = r#"(module
+            (global $g (mut i32) (i32.const 0))
+            (func (export "decide") (result i32)
+                (global.set $g (i32.add (global.get $g) (i32.const 1)))
+                (global.get $g)))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.decisions.len(), 2);
+        assert_eq!(report.decisions[0].value, 1);
+        assert_eq!(report.decisions[1].value, 1);
+        assert!(report.decisions[0].accesses.is_empty());
+        assert!(report.decisions[1].accesses.is_empty());
+        assert_eq!(report.exit_code(), 0);
+        assert!(!report.has_leaks());
+    }
+
+    #[test]
+    fn weak_allows_latest_equal_to_decision_time_but_strict_rejects() {
+        let sandbox = Sandbox::new();
+        let source = || Some(100);
+        let policy_manifest = |policy| {
+            make_manifest(
+                vec![("src1", Some(0), source())],
+                vec![("dec1", 100, None, vec!["src1"])],
+                policy,
+            )
+        };
+
+        let weak_report = sandbox
+            .audit_manifest(&policy_manifest(CmpPolicy::Weak), read_index_wasm(0))
+            .expect("weak run");
+        assert_eq!(weak_report.decisions[0].value, 1);
+        assert_eq!(
+            weak_report.decisions[0].accesses[0].status,
+            AccessStatus::Allowed
+        );
+        assert_eq!(weak_report.exit_code(), 0);
+
+        let strict_report = sandbox
+            .audit_manifest(&policy_manifest(CmpPolicy::Strict), read_index_wasm(0))
+            .expect("strict run");
+        assert_eq!(strict_report.decisions[0].value, 0);
+        assert_eq!(
+            strict_report.decisions[0].accesses[0].status,
+            AccessStatus::Unavailable
+        );
+        assert_eq!(strict_report.exit_code(), 2);
+    }
+
+    #[test]
+    fn feature_cutoff_rejects_source_latest_after_cutoff() {
+        let sandbox = Sandbox::new();
+        // source latest=80 < decision time=100, but > cutoff=50 -> unavailable.
+        let manifest = single_source_manifest(Some(0), Some(80), 100, Some(50), CmpPolicy::Strict);
+        let report = sandbox
+            .audit_manifest(&manifest, read_index_wasm(0))
+            .expect("module should run");
+        assert_eq!(report.decisions[0].value, 0);
+        assert_eq!(
+            report.decisions[0].accesses[0].status,
+            AccessStatus::Unavailable
+        );
+        assert_eq!(report.exit_code(), 2);
+        assert!(report.has_leaks());
+    }
+
+    #[test]
+    fn invalid_read_indices_are_undeclared_leaks() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        for index in [-1, 99] {
+            let report = sandbox
+                .audit_manifest(&manifest, read_index_wasm(index))
+                .expect("module should run");
+            assert_eq!(report.exit_code(), 2, "index {} should leak", index);
+            assert!(report.has_leaks());
+            let access = &report.decisions[0].accesses[0];
+            assert_eq!(access.index, index);
+            assert_eq!(access.source_id, None);
+            assert_eq!(access.status, AccessStatus::Undeclared);
+            assert_eq!(report.decisions[0].value, 0);
+        }
+    }
+
+    #[test]
+    fn memory_grow_above_limit_returns_minus_one() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (memory 1)
+            (func (export "decide") (result i32)
+                (memory.grow (i32.const 1000))))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.decisions[0].value, -1);
+        assert_eq!(report.exit_code(), 0);
+        assert!(report.decisions[0].accesses.is_empty());
+    }
+
+    #[test]
+    fn known_limitation_baked_constant_from_future_data_is_not_detected() {
+        let sandbox = Sandbox::new();
+        // Declares a future feature, but the module never calls read().
+        let manifest =
+            single_source_manifest(Some(0), Some(200), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (func (export "decide") (result i32)
+                (i32.const 200)))"#;
+        // Known limitation: a value computed from future data and baked into the module as a
+        // constant is not detected because the sandbox only observes read() calls.
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.exit_code(), 0);
+        assert!(!report.has_leaks());
+        assert!(report.passed());
+        assert_eq!(report.decisions[0].value, 200);
+        assert!(report.decisions[0].accesses.is_empty());
+    }
+
+    #[test]
+    fn function_without_return_value_yields_zero() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module (func (export "decide")))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.decisions[0].value, 0);
+        assert_eq!(report.exit_code(), 0);
+    }
+
+    #[test]
+    fn missing_exported_function_is_execution_error() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module (func (export "other") (result i32) (i32.const 1)))"#;
+        let err = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect_err("missing export must fail");
+        assert!(matches!(err, SandboxError::Execution(_)), "got {:?}", err);
+        assert_eq!(err.exit_code(), 1);
+    }
+
+    #[test]
+    fn custom_function_name_is_supported() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (import "host" "read" (func $read (param i32) (result i32)))
+            (func (export "run") (result i32)
+                (call $read (i32.const 0))))"#;
+        let report = sandbox
+            .audit_manifest_with_function(&manifest, wasm, "run")
+            .expect("custom function should run");
+        assert_eq!(report.decisions[0].value, 1);
+        assert_eq!(report.exit_code(), 0);
     }
 }

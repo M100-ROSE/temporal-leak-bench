@@ -3,7 +3,7 @@ pub fn add(left: u64, right: u64) -> u64 {
 }
 
 pub fn usage_line() -> &'static str {
-    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]"
+    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--wasm FILE] [--wasm-function NAME]"
 }
 
 pub fn version_line() -> String {

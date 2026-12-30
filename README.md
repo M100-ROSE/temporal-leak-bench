@@ -93,10 +93,57 @@ sources, operators ou models.
 - `Assurance::certify_with_store` permite certificar usando cadeias de vintages
   carregadas.
 
+## Execução isolada em WebAssembly (F3)
+
+A crate `tlb-sandbox` executa um módulo WebAssembly (binário `.wasm` ou texto
+WAT) dentro do Wasmtime, sem WASI e sem acesso a relógio, rede, arquivos ou
+gerador aleatório. O único import disponível é a função `read(i32) -> i32`
+(qualquer nome de módulo, tipicamente `env`), que recebe um índice 0-based em
+`manifest.sources`. Ela retorna `1` quando o acesso é permitido e `0` quando é
+recusado, sem trap; a recusa nunca interrompe o módulo.
+
+Classificação de cada chamada a `read`:
+
+- índice inválido ou fonte fora de `decision.features` → `Undeclared`;
+- fonte declarada que falha em `verify_feature_availability` (política
+  strict/weak e `feature_cutoff`, mesma regra da F1) → `Unavailable`;
+- caso contrário → `Allowed`.
+
+Qualquer acesso com status diferente de `Allowed` é vazamento. O relatório
+continua válido mesmo que o módulo ignore a recusa (valor `0`) e retorne
+normalmente: nesse caso a saída permanece 2. Importação desconhecida, import de
+tipo não-função, assinatura errada de `read`, mais de uma importação, export
+ausente, loop infinito ou qualquer erro de carga/execução do módulo viram erro
+`SandboxError` e saída 1, sem gerar relatório.
+
+Cada decisão roda em um `Store`/instância novos, então estado global do módulo
+não sobrevive entre decisões. Os limites são `FUEL_LIMIT` (1_000_000 unidades
+de fuel) e `MEMORY_LIMIT_BYTES` (16 MiB de memória linear).
+
+API pública resumida: `Sandbox::new`, `Sandbox::load_module`,
+`Sandbox::audit_manifest`, `Sandbox::audit_manifest_with_function`,
+`SandboxModule::audit_manifest`, `SandboxModule::audit_manifest_with_function`,
+`SandboxReport` (`exit_code`, `has_leaks`, `passed`, `total_accesses`),
+`AccessStatus` e `SandboxError` (`exit_code`, `Display`).
+
+**Limitação conhecida (obrigatória)**: um número calculado com dados futuros e
+gravado como constante dentro do módulo WASM **não** é detectado, porque o
+sandbox só observa chamadas a `read`. O teste
+`known_limitation_baked_constant_from_future_data_is_not_detected` em
+`tlb-sandbox` declara uma fonte futura, mas o módulo retorna a constante `200`
+sem chamar `read` e a auditoria sai com 0 (PASS). Isso é uma limitação
+conhecida da abordagem, não um bug.
+
+Nota sobre o fix do bug L2: um modelo treinado em fonte com `availability`
+nula (`earliest`/`latest` nulos) agora é flagrado pelo L2 (`Violation`), e o CLI
+sai com código 2. Testes:
+`l2_model_trained_on_source_without_availability_is_not_safe` (em `tlb-detect`)
+e `tlb-cli/tests/f3_bug_null_model.rs`.
+
 ## CLI (testado)
 
 ```
-tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE]
+tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--wasm FILE] [--wasm-function NAME]
 tlb-cli --help | -h
 tlb-cli --version
 ```
@@ -106,8 +153,27 @@ tlb-cli --version
 - `--vintages DIR` — diretório com cadeias `chain_<id>.json` (habilita L5).
 - `--protocol-log FILE` — log de protocolo jsonl (sobrepõe
   `manifest.protocol_log.path`; habilita L9).
+- `--wasm FILE` — opcional; executa o módulo WebAssembly/WAT para cada decisão
+  do manifesto. Cada decisão com algum acesso `!= Allowed` gera um finding
+  `WASM` com veredito `Violation` (ex.: `Finding WASM: FAIL (d1)`) e força
+  saída 2.
+- `--wasm-function NAME` — opcional; nome da função exportada executada por
+  decisão (default `decide`). Exige `--wasm`.
 - `--help` / `-h` — imprime o usage no stdout e sai com código 0.
 - `--version` — imprime `tlb-cli <versão>` no stdout e sai com código 0.
+
+Exemplos:
+
+```powershell
+tlb-cli audit fixtures/refpipes/clean_ok.json --wasm decide.wat
+tlb-cli audit manifest.json --wasm policy.wat --wasm-function run --out out
+```
+
+Comportamento dos códigos de saída ao usar `--wasm`: `0` quando o sandbox e os
+demais checks não encontram vazamento; `2` quando há finding `WASM` `Violation`
+(ou demais violações/indeterminados); `1` em erro de leitura, carga ou execução
+do módulo (`Sandbox error: ...` no stderr), inclusive import desconhecido e
+loop.
 
 Além do relatório, a execução imprime no stdout uma linha determinística por
 finding, na ordem do relatório:
@@ -173,9 +239,11 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (227 testes): 54 em `tlb-detect`, 21 em `tlb-lineage`, 14 em
-`tlb-assurance`, 22 em `tlb-protocol`, 11 em `tlb-dataset`, 22 em `tlb-core`,
-10 em `tlb-contract`, 9 em `tlb-manifest`, 10 em `tlb-report`, 8 em
-`tlb-refpipes`, 3 em `tlb-adversarial`, 7 em `tlb-bench`, 4 em `tlb-sandbox`,
-3 de lib em `tlb-cli`, 18 de CLI em `tlb-cli/tests/cli_errors.rs`, 5 em
-`tlb-cli/tests/cli_exit_codes.rs` e 6 em `tlb-cli/tests/f2_flags.rs`.
+Suíte atual (256 testes): 55 em `tlb-detect`, 24 em `tlb-sandbox`, 21 em
+`tlb-lineage`, 14 em `tlb-assurance`, 22 em `tlb-protocol`, 11 em
+`tlb-dataset`, 22 em `tlb-core`, 10 em `tlb-contract`, 9 em `tlb-manifest`,
+10 em `tlb-report`, 8 em `tlb-refpipes`, 3 em `tlb-adversarial`, 7 em
+`tlb-bench`, 3 de lib em `tlb-cli`, 18 de CLI em
+`tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs`, 6 em
+`tlb-cli/tests/f2_flags.rs`, 1 em `tlb-cli/tests/f3_bug_null_model.rs` e 7 em
+`tlb-cli/tests/f3_wasm_cli.rs`.

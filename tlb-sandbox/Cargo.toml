@@ -2,5 +2,13 @@
 name = "tlb-sandbox"
 version = "0.1.0"
 edition = "2021"
+
+[dependencies]
+wasmtime = { version = "52", default-features = false, features = ["cranelift", "runtime", "std", "wat"] }
+tlb-core = { path = "../tlb-core" }
+tlb-manifest = { path = "../tlb-manifest" }
+tlb-lineage = { path = "../tlb-lineage" }
+tlb-detect = { path = "../tlb-detect" }
+
 [lints]
 workspace = true
