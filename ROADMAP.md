@@ -94,17 +94,12 @@ Pendente (Etapa 3):
 
 ## F4 — Gerador de casos, commit-reveal e métricas
 
-**Status: feito.**
+**Status: parcial** (F4)
 
-- Crate `tlb-gen`: `CaseSpec` + `CaseCategory` (Clean, Leaked, Ambiguous);
-  `generate(spec)` determinístico via splitmix64 (mesma semente -> mesmo
-  manifesto; sementes diferentes -> manifestos diferentes).
-- Limpo: nenhum finding; vazado: L1 Violation; ambíguo: L3 Indeterminate
-  (operador `conditional`). Testes: `tlb-gen::tests`.
-- `commit_reveal` / `verify_commit_reveal`: hash SHA-256 de
-  gerador + semente + parâmetros + métricas + binário.
-- `compute_metrics` + `wilson_interval`: precisão, recall, FPR e intervalos de
-  confiança (Wilson 95%) por classe.
+- **Crate `tlb-gen`**: implementa `CaseSpec` + `CaseCategory` (Clean, Leaked, Ambiguous) com gerador determinístico via `generate(spec)` (mesma semente -> mesmo manifesto; sementes diferentes -> manifestos diferentes).
+- **Classes cobertas**: `Clean` (nenhum finding), `Leaked` (L1 Violation) e `Ambiguous` (L3 Indeterminate via operador `conditional`).
+- `commit_reveal` / `verify_commit_reveal`: hash SHA-256 de gerador + semente + parâmetros + métricas + binário.
+- `compute_metrics` + `wilson_interval`: precisão, recall, FPR e intervalos de confiança (Wilson 95%) por classe.
 
 ## F5 — Fuzzing, auditoria de dependências e reprodução
 
@@ -136,6 +131,6 @@ Concluído:
   gerado no caminho especificado. Testes: `tlb-protocol::tests::generate_gateway_log_creates_events_from_manifest`.
 
 Pendente:
-- **Adaptador GFIS (tlb-gfis)**: o formato dos dados GFIS precisa ser definido
-  antes da implementação. Aguardando especificação do(s) dado(s) de entrada,
-  saída e esquema JSON da API GFIS.
+- **Adaptador GFIS — não feito**: o crate `tlb-gfis` foi removido do workspace.
+  O formato dos dados GFIS ainda não existe; aguardando especificação do(s)
+  dado(s) de entrada, saída e esquema JSON da API GFIS.

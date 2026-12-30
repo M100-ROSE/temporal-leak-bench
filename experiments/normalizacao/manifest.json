@@ -34,6 +34,10 @@
       "id": "preco_6",
       "value": 1150,
       "availability": { "earliest": 950, "latest": 950 }
+    },
+    {
+      "id": "fechamento_7",
+      "availability": { "earliest": 1800, "latest": 1800 }
     }
   ],
   "operators": [],

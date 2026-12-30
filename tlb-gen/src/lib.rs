@@ -206,6 +206,7 @@ pub struct ClassMetrics {
     pub precision: f64,
     pub recall: f64,
     pub fpr: f64,
+    pub false_discovery_rate: f64,
     pub precision_interval: (f64, f64),
     pub recall_interval: (f64, f64),
 }
@@ -267,6 +268,9 @@ pub fn compute_metrics(expected: &[ExpectedCase], detected: &[DetectedCase]) -> 
         }
     }
 
+    // Total de casos limpos (Clean) no conjunto de expected.
+    let tn = expected.iter().filter(|e| e.class == "Clean").count();
+
     let mut out = BTreeMap::new();
     for class in classes {
         let tp = *tp_by_class.get(&class).unwrap_or(&0);
@@ -288,6 +292,12 @@ pub fn compute_metrics(expected: &[ExpectedCase], detected: &[DetectedCase]) -> 
         } else {
             0.0
         };
+        // FPR = fp / (fp + tn), contando os casos limpos (tn = total de Clean).
+        let false_discovery_rate = if fp + tn > 0 {
+            fp as f64 / (fp + tn) as f64
+        } else {
+            0.0
+        };
 
         let precision_interval = wilson_interval(tp, tp + fp, 1.96);
         let recall_interval = wilson_interval(tp, tp + fn_, 1.96);
@@ -301,6 +311,7 @@ pub fn compute_metrics(expected: &[ExpectedCase], detected: &[DetectedCase]) -> 
                 precision,
                 recall,
                 fpr,
+                false_discovery_rate,
                 precision_interval,
                 recall_interval,
             },

@@ -355,8 +355,8 @@ e 4 em `tlb-cli/tests/e2_cli.rs`.
 - **F4 — Gerador de casos e métricas**: crate `tlb-gen` com `generate()`,
   `commit_reveal()`, `compute_metrics()`, `wilson_interval()`. Testes: 10 testes
   determinísticos (geração idêntica por semente, detecção de L1/L3/L3,
-  commit-reveal estável, cálculos de métricas). Arquivos: `tlb-gen/src/lib.rs`,
-  `tlb-gen/Cargo.toml`.
+  commit-reveal estável, cálculos de métricas). Classes cobertas: Clean,
+  Leaked, Ambiguous. Arquivos: `tlb-gen/src/lib.rs`, `tlb-gen/Cargo.toml`.
 
 - **F5 — Fuzzing, auditoria e reprodução**:
   - Fuzzing seeded (mutação determinística) em manifestos (`tlb-manifest/tests/f5_fuzz.rs`),
