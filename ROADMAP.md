@@ -116,13 +116,18 @@ Não existem:
 
 ## F6 — Schema versionado, gateway e adaptador GFIS
 
-**Status: não feito.**
+**Status: parcialmente implementado.**
 
-Existe apenas `Report` com `schema_version: 1` testado por
-`tlb-report::tests::to_json_roundtrips_into_report` e
-`tlb-report::tests::new_and_generate_keep_fields`. Não existem:
+Concluído:
+- **Schema JSON versionado da API**: o `Report` agora possui versionamento explícito
+  via `REPORT_SCHEMA_VERSION: u32 = 1`; a carga JSON com `schema_version` diferente
+  de 1 é rejeitada por `verify_schema_version()`.
+- **Gateway**: `tlb-protocol::generate_gateway_log(manifest)` gera automaticamente
+  um `ProtocolLog` com eventos ModelFit/ModelDeploy, Decision e LabelRelease a
+  partir do manifesto. O CLI adicionou a flag `--gateway <path>` que grava o log
+  gerado no caminho especificado. Testes: `tlb-protocol::tests::generate_gateway_log_creates_events_from_manifest`.
 
-- schema JSON versionado da API;
-- gateway que grava `ProtocolLog` automaticamente;
-- adaptador mínimo `tlb-gfis` (formato dos dados GFIS precisa ser perguntado
-  antes de implementar).
+Pendente:
+- **Adaptador GFIS (tlb-gfis)**: o formato dos dados GFIS precisa ser definido
+  antes da implementação. Aguardando especificação do(s) dado(s) de entrada,
+  saída e esquema JSON da API GFIS.
