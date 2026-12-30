@@ -351,7 +351,7 @@ mod tests {
 
         let mut bad_json = report.to_json().unwrap();
         bad_json = bad_json.replace("\"schema_version\": 1", "\"schema_version\": 2");
-        let mut parsed: Report = serde_json::from_str(&bad_json).unwrap();
+        let parsed: Report = serde_json::from_str(&bad_json).unwrap();
         assert!(parsed.verify_schema_version().is_err());
     }
 }

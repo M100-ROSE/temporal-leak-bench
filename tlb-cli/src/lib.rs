@@ -24,7 +24,13 @@ mod tests {
     fn usage_line_lists_audit_and_flags() {
         let usage = usage_line();
         for expected in [
-            "audit", "--out", "--vintages", "--protocol-log", "--gateway", "--evidence", "--wasm",
+            "audit",
+            "--out",
+            "--vintages",
+            "--protocol-log",
+            "--gateway",
+            "--evidence",
+            "--wasm",
             "--wasm-function",
         ] {
             assert!(
