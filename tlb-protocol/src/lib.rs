@@ -271,6 +271,65 @@ impl Default for ProtocolAuditor {
     }
 }
 
+/// Gateway: generates a `ProtocolLog` automatically from a manifest so that
+/// audit runs always have protocol events available for L9. The gateway
+/// records: `ModelFit`/`ModelDeploy` for each model (at `fit_completion` and
+/// `deployed`), `Decision` for each decision (at `time`), and
+/// `LabelRelease` for each source with `role: "label"` (at `earliest`).
+pub fn generate_gateway_log(manifest: &tlb_manifest::PipelineManifest) -> ProtocolLog {
+    use tlb_manifest::SourceRole;
+
+    let mut log = ProtocolLog::new();
+
+    for source in &manifest.sources {
+        if source.role == Some(SourceRole::Label) {
+            if let Some(earliest) = source.availability.earliest {
+                log.add(ProtocolEvent {
+                    id: format!("label_{}", source.id),
+                    kind: ProtocolEventKind::LabelRelease,
+                    at: earliest.0,
+                    subject: source.id.clone(),
+                    note: None,
+                });
+            }
+        }
+    }
+
+    for model in &manifest.models {
+        log.add(ProtocolEvent {
+            id: format!("fit_{}", model.id),
+            kind: ProtocolEventKind::ModelFit,
+            at: model.fit_completion.0,
+            subject: model.id.clone(),
+            note: None,
+        });
+        if let Some(deployed) = model.deployed {
+            log.add(ProtocolEvent {
+                id: format!("deploy_{}", model.id),
+                kind: ProtocolEventKind::ModelDeploy,
+                at: deployed.0,
+                subject: model.id.clone(),
+                note: None,
+            });
+        }
+    }
+
+    for decision in &manifest.decisions {
+        log.add(ProtocolEvent {
+            id: format!("dec_{}", decision.id),
+            kind: ProtocolEventKind::Decision,
+            at: decision.time.0,
+            subject: decision.id.clone(),
+            note: None,
+        });
+    }
+
+    // Canonical order: by `at`, then `id`.
+    log.events
+        .sort_by(|a, b| a.at.cmp(&b.at).then_with(|| a.id.cmp(&b.id)));
+    log
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -531,6 +590,25 @@ mod tests {
         assert!(missing.is_err());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn generate_gateway_log_creates_events_from_manifest() {
+        let manifest = manifest_with_model(50, 100);
+        let log = generate_gateway_log(&manifest);
+        assert_eq!(log.events.len(), 3);
+        assert!(log.events.iter().any(|e| e.id == "fit_m1"
+            && e.kind == ProtocolEventKind::ModelFit
+            && e.at == 50
+            && e.subject == "m1"));
+        assert!(log.events.iter().any(|e| e.id == "deploy_m1"
+            && e.kind == ProtocolEventKind::ModelDeploy
+            && e.at == 50
+            && e.subject == "m1"));
+        assert!(log.events.iter().any(|e| e.id == "dec_dec1"
+            && e.kind == ProtocolEventKind::Decision
+            && e.at == 100
+            && e.subject == "dec1"));
     }
 
     #[test]

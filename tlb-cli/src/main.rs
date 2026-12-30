@@ -91,6 +91,8 @@ fn main() {
     let mut into_evidence = false;
     let mut protocol_log_path: Option<String> = None;
     let mut into_protocol_log = false;
+    let mut gateway_path: Option<String> = None;
+    let mut into_gateway = false;
     let mut wasm_path: Option<String> = None;
     let mut into_wasm = false;
     let mut wasm_function: Option<String> = None;
@@ -165,6 +167,23 @@ fn main() {
                     process::exit(1);
                 }
                 protocol_log_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--gateway" => {
+                if into_gateway {
+                    eprintln!("Error: duplicate argument '--gateway'");
+                    process::exit(1);
+                }
+                into_gateway = true;
+                if i + 1 >= args_len {
+                    eprintln!("Error: '--gateway' requires a path argument");
+                    process::exit(1);
+                }
+                if args[i + 1].is_empty() {
+                    eprintln!("Error: '--gateway' requires a non-empty argument");
+                    process::exit(1);
+                }
+                gateway_path = Some(args[i + 1].clone());
                 i += 2;
             }
             "--wasm" => {
@@ -265,23 +284,36 @@ fn main() {
         tlb_detect::StructuralDetector::run_checks(&manifest, dataset_store.as_ref());
 
     // Protocol log: CLI flag overrides the path declared in the manifest.
+    // Gateway: when --gateway is given and no explicit protocol log is set,
+    // generate the ProtocolLog from the manifest and save it to the path.
     let log_path = protocol_log_path
         .clone()
         .or_else(|| manifest.protocol_log.as_ref().map(|c| c.path.clone()));
 
-    if let Some(path) = log_path {
-        match tlb_protocol::ProtocolLog::load(&path) {
-            Ok(log) => {
-                let policy = tlb_protocol::ProtocolPolicy::default();
-                findings.extend(tlb_protocol::ProtocolAuditor::audit(
-                    &manifest, &log, &policy,
-                ));
-            }
+    let effective_log: Option<tlb_protocol::ProtocolLog> = if let Some(path) = &log_path {
+        match tlb_protocol::ProtocolLog::load(path) {
+            Ok(log) => Some(log),
             Err(e) => {
                 eprintln!("Failed to load protocol log '{}': {}", path, e);
                 process::exit(1);
             }
         }
+    } else if let Some(path) = &gateway_path {
+        let log = tlb_protocol::generate_gateway_log(&manifest);
+        if let Err(e) = log.save(path) {
+            eprintln!("Failed to save gateway protocol log '{}': {}", path, e);
+            process::exit(1);
+        }
+        Some(log)
+    } else {
+        None
+    };
+
+    if let Some(log) = effective_log {
+        let policy = tlb_protocol::ProtocolPolicy::default();
+        findings.extend(tlb_protocol::ProtocolAuditor::audit(
+            &manifest, &log, &policy,
+        ));
     }
 
     // Optional WASM sandbox audit (F3): runs the module once per decision against

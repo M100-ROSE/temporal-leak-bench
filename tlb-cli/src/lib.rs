@@ -3,7 +3,7 @@ pub fn add(left: u64, right: u64) -> u64 {
 }
 
 pub fn usage_line() -> &'static str {
-    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--evidence DIR] [--wasm FILE] [--wasm-function NAME] | tlb-cli verify-evidence <DIR>"
+    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--gateway PATH] [--evidence DIR] [--wasm FILE] [--wasm-function NAME] | tlb-cli verify-evidence <DIR>"
 }
 
 pub fn version_line() -> String {
@@ -23,7 +23,10 @@ mod tests {
     #[test]
     fn usage_line_lists_audit_and_flags() {
         let usage = usage_line();
-        for expected in ["audit", "--out", "--vintages", "--protocol-log"] {
+        for expected in [
+            "audit", "--out", "--vintages", "--protocol-log", "--gateway", "--evidence", "--wasm",
+            "--wasm-function",
+        ] {
             assert!(
                 usage.contains(expected),
                 "usage should contain '{}', got: {}",

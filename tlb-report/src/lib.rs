@@ -3,6 +3,7 @@ use tlb_core::{read_text_limited, write_text_atomic, Finding};
 use tlb_manifest::PipelineManifest;
 
 const MAX_MANIFEST_BYTES: u64 = 16 * 1024 * 1024;
+const REPORT_SCHEMA_VERSION: u32 = 1;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -15,7 +16,7 @@ pub struct Report {
 impl Report {
     pub fn new(manifest: PipelineManifest, findings: Vec<Finding>) -> Self {
         Self {
-            schema_version: 1,
+            schema_version: REPORT_SCHEMA_VERSION,
             manifest,
             findings,
         }
@@ -65,6 +66,17 @@ impl Report {
             }
         }
         s
+    }
+
+    /// Validate that the report's schema version is supported.
+    pub fn verify_schema_version(&self) -> Result<(), String> {
+        if self.schema_version != REPORT_SCHEMA_VERSION {
+            return Err(format!(
+                "unsupported report schema_version {} (expected {})",
+                self.schema_version, REPORT_SCHEMA_VERSION
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -330,5 +342,16 @@ mod tests {
 
         let (cs, v, p, i) = (1, 1, 1, 1);
         assert_eq!(cs + v + p + i, report.findings.len());
+    }
+
+    #[test]
+    fn report_rejects_wrong_schema_version() {
+        let report = Report::new(manifest(), vec![]);
+        assert!(report.verify_schema_version().is_ok());
+
+        let mut bad_json = report.to_json().unwrap();
+        bad_json = bad_json.replace("\"schema_version\": 1", "\"schema_version\": 2");
+        let mut parsed: Report = serde_json::from_str(&bad_json).unwrap();
+        assert!(parsed.verify_schema_version().is_err());
     }
 }
