@@ -43,6 +43,31 @@ fn verify_feature(
     verify_dependency(intervals, feature, decision_time, policy)
 }
 
+/// Returns true iff `feature` is fully available for a decision at `decision_time`
+/// under the comparison `policy` and optional `feature_cutoff` (same rule as L1).
+pub fn verify_feature_availability(
+    intervals: &HashMap<String, Interval>,
+    feature: &str,
+    decision_time: i128,
+    feature_cutoff: Option<i128>,
+    policy: CmpPolicy,
+) -> bool {
+    if !verify_feature(intervals, feature, decision_time, policy) {
+        return false;
+    }
+    if let Some(cutoff) = feature_cutoff {
+        if let Some(Interval::Closed {
+            hi: Ext::Finite(t), ..
+        }) = intervals.get(feature)
+        {
+            if t.0 > cutoff {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 /// Model input check: the input's interval.lo must be <= `fit_completion`
 /// (data existed by fit time).
 fn verify_model_input(
@@ -112,24 +137,8 @@ impl StructuralDetector {
             let policy = manifest.task.comparison;
 
             for feature in &decision.features {
-                let mut leak = false;
-
-                if !verify_feature(intervals, feature, decision_time, policy) {
-                    leak = true;
-                }
-
-                if !leak {
-                    if let Some(cutoff_val) = cutoff {
-                        if let Some(Interval::Closed {
-                            hi: Ext::Finite(t), ..
-                        }) = intervals.get(feature)
-                        {
-                            if t.0 > cutoff_val {
-                                leak = true;
-                            }
-                        }
-                    }
-                }
+                let leak =
+                    !verify_feature_availability(intervals, feature, decision_time, cutoff, policy);
 
                 if leak {
                     findings.push(Finding {
@@ -183,9 +192,19 @@ impl StructuralDetector {
 
                         let mut violated = false;
 
-                        // Check each model input: data must have existed by fit time
+                        // Check each model input: data must have existed by fit time.
+                        // A source/derived interval with no availability bounds at
+                        // all (`[-inf, +inf]`) is not proof of availability: the
+                        // model may have been trained on data that did not exist yet.
                         for input in &model.inputs {
-                            if !verify_model_input(intervals, input, fit) {
+                            let unbounded = matches!(
+                                intervals.get(input),
+                                Some(Interval::Closed {
+                                    lo: Ext::NegInf,
+                                    hi: Ext::PosInf
+                                })
+                            );
+                            if unbounded || !verify_model_input(intervals, input, fit) {
                                 violated = true;
                             }
                         }
@@ -2074,6 +2093,36 @@ mod tests {
             let key = (f.class.clone(), f.verdict, f.decision_id.clone());
             assert!(keys.insert(key), "duplicate finding in run_checks: {:?}", f);
         }
+    }
+
+    #[test]
+    fn l2_model_trained_on_source_without_availability_is_not_safe() {
+        let manifest = build_manifest(
+            vec![("src1", None, None)],
+            vec![],
+            vec![tlb_manifest::ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(50),
+                deployed: Some(Stamp::new(60)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l2(&manifest);
+        assert!(
+            findings.iter().any(|f| f.class == "L2"
+                && f.verdict == Verdict::Violation
+                && f.decision_id.as_deref() == Some("dec1")),
+            "model trained on source without availability must be flagged by L2, got {:?}",
+            findings
+        );
     }
 
     #[test]
