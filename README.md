@@ -47,8 +47,8 @@ Se não for possível provar que a condição vale, o resultado **não é PASS**
 - **L10** — **NÃO implementada**. A quantidade de entradas de um operador não
   é usada como heurística e `detect_l10` sempre retorna vazio; não há heurística
   substituta. Operadores `Conditional`, `Fit`, `Window`, `Opaque` etc. cujo
-  intervalo não é resolvível já são sinalizados por L3/L1 quando uma decisão
-  depende deles (direta ou indiretamente).
+  intervalo não é resolvível já são sinalizados por L3 como `Indeterminate`
+  quando uma decisão depende deles (direta ou indiretamente), sem L1 `FAIL`.
 
 ## Vintages e revisões (F2)
 
@@ -103,13 +103,15 @@ WAT) dentro do Wasmtime, sem WASI e sem acesso a relógio, rede, arquivos ou
 gerador aleatório. O único import disponível é a função `read`
 (qualquer nome de módulo, tipicamente `env`), que recebe um índice 0-based em
 `manifest.sources`. O contrato canônico é `read(i32) -> i64`: cada source pode
-declarar um `value` opcional numérico (`SourceDecl.value`, default ausente → `0`);
-quando o acesso é permitido, `read` retorna o `value` da source como `i64`, e
-quando é recusado retorna o sentinela `i64::MIN` (`READ_REFUSED`), sem trap. A
-recusa nunca interrompe o módulo. Por compatibilidade com módulos e fixtures
-antigos, a assinatura legada `read(i32) -> i32` também é aceita, mantendo o
-comportamento antigo (`1` permitido / `0` recusado). Qualquer outra assinatura
-ou importação é rejeitada.
+declarar um `value` opcional numérico (`SourceDecl.value`); quando o acesso é
+permitido e a source tem `value`, `read` retorna o `value` como `i64`. Se a
+source declarada for permitida mas não tiver `value`, a execução falha com
+`SandboxError::Execution` e saída 1, sem gerar relatório (nunca lê `0`). Quando o
+acesso é recusado, `read` retorna o sentinela `i64::MIN` (`READ_REFUSED`), sem
+trap. A recusa nunca interrompe o módulo. Por compatibilidade com módulos e
+fixtures antigos, a assinatura legada `read(i32) -> i32` também é aceita,
+mantendo o comportamento antigo (`1` permitido / `0` recusado). Qualquer outra
+assinatura ou importação é rejeitada.
 
 Classificação de cada chamada a `read`:
 
@@ -161,6 +163,21 @@ nula (`earliest`/`latest` nulos) agora é flagrado pelo L2 (`Violation`), e o CL
 sai com código 2. Testes:
 `l2_model_trained_on_source_without_availability_is_not_safe` (em `tlb-detect`)
 e `tlb-cli/tests/f3_bug_null_model.rs`.
+
+## Pendências da Etapa 1 (testadas)
+
+- Ler fonte sem `value` no contrato canônico `read(i32) -> i64` falha com
+  `SandboxError::Execution` e saída 1, sem `report.json`:
+  `tlb-sandbox/tests/e1_missing_value.rs` e
+  `tlb-cli/tests/e1_pending.rs::canonical_read_of_source_without_value_exits_1_without_report`.
+- Operador não implementado (direto ou via `derive`) sai apenas como não
+  verificado (`L3 Indeterminate`), sem L1 `FAIL`:
+  `tlb-detect/tests/e1_unimplemented_operator.rs` e
+  `tlb-cli/tests/e1_pending.rs::unimplemented_operator_output_has_no_fail_only_not_verified`.
+- `experiments/normalizacao/` contém `manifest.json` com seis preços em
+  centavos e horários, README com a regra `comprar se z < -1 às 10h` e tabela
+  vazia, sem módulos WAT:
+  `tlb-cli/tests/e1_pending.rs::experiments_normalizacao_has_six_prices_rule_empty_table_and_no_wat`.
 
 ## CLI (testado)
 
@@ -270,14 +287,16 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (279 testes): 55 em `tlb-detect`, 40 em `tlb-sandbox` (36 de lib +
-2 em `tlb-sandbox/tests/f3_host_values.rs` + 2 em
+Suíte atual (284 testes): 56 em `tlb-detect` (55 de lib + 1 em
+`tlb-detect/tests/e1_unimplemented_operator.rs`), 41 em `tlb-sandbox` (36 de
+lib + 1 em `tlb-sandbox/tests/e1_missing_value.rs` + 2 em
+`tlb-sandbox/tests/f3_host_values.rs` + 2 em
 `tlb-sandbox/tests/f3_feature_reachability.rs`), 21 em
 `tlb-lineage`, 14 em `tlb-assurance`, 22 em `tlb-protocol`, 11 em
 `tlb-dataset`, 22 em `tlb-core`, 10 em `tlb-contract`, 9 em `tlb-manifest`,
 10 em `tlb-report`, 8 em `tlb-refpipes`, 3 em `tlb-adversarial`, 7 em
 `tlb-bench`, 3 de lib em `tlb-cli`, 18 de CLI em
-`tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs`, 6 em
-`tlb-cli/tests/f2_flags.rs`, 1 em `tlb-cli/tests/f3_bug_null_model.rs`, 10 em
-`tlb-cli/tests/f3_wasm_cli.rs` e 4 em
-`tlb-cli/tests/f3_derive_many_sources.rs`.
+`tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs`, 3 em
+`tlb-cli/tests/e1_pending.rs`, 6 em `tlb-cli/tests/f2_flags.rs`, 1 em
+`tlb-cli/tests/f3_bug_null_model.rs`, 10 em `tlb-cli/tests/f3_wasm_cli.rs` e
+4 em `tlb-cli/tests/f3_derive_many_sources.rs`.

@@ -123,6 +123,7 @@ struct HostState {
     policy: CmpPolicy,
     intervals: Arc<HashMap<String, Interval>>,
     accesses: Vec<AccessRecord>,
+    missing_value_source: Option<String>,
     limits: StoreLimits,
 }
 
@@ -163,10 +164,17 @@ fn host_read_i64(mut caller: Caller<'_, HostState>, index: i32) -> i64 {
     let state = caller.data_mut();
     let status = record_access(state, index);
     if status == AccessStatus::Allowed {
-        usize::try_from(index)
-            .ok()
-            .and_then(|idx| state.values.get(idx).copied().flatten())
-            .unwrap_or(0) as i64
+        let idx = usize::try_from(index).ok();
+        match idx.and_then(|idx| state.values.get(idx).copied().flatten()) {
+            Some(value) => value as i64,
+            None => {
+                if state.missing_value_source.is_none() {
+                    state.missing_value_source =
+                        idx.and_then(|idx| state.sources.get(idx).cloned());
+                }
+                READ_REFUSED
+            }
+        }
     } else {
         READ_REFUSED
     }
@@ -308,6 +316,7 @@ fn execute_decision(
         policy: manifest.task.comparison,
         intervals: Arc::clone(intervals),
         accesses: Vec::new(),
+        missing_value_source: None,
         limits,
     };
     let mut store = Store::new(&compiled.engine, state);
@@ -358,6 +367,13 @@ fn execute_decision(
             }
         }
     };
+
+    if let Some(source_id) = store.data().missing_value_source.clone() {
+        return Err(SandboxError::Execution(format!(
+            "source '{}' has no declared value for decision '{}'",
+            source_id, decision.id
+        )));
+    }
 
     let accesses = store.data().accesses.clone();
     Ok(DecisionOutcome {

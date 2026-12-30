@@ -1,0 +1,125 @@
+# ROADMAP — temporal-leak-bench
+
+Estado auditado do repositório antes da Etapa 1. Uma etapa só é considerada
+concluída quando o teste indicado existe e passa.
+
+## F1 — Classes estruturais L1, L2 e L6
+
+**Status: feito.**
+
+- **L1** (disponibilidade de feature no instante da decisão): provado por
+  `tlb-detect::tests::detect_l1_reports_future_source`,
+  `tlb-detect::tests::op_combining_past_and_future_source_leaks`,
+  `tlb-detect::tests::op_over_point_source_future_leaks`,
+  `tlb-detect::tests::out_of_order_operators_with_future_source_leak` e
+  `tlb-detect::tests::l1_missing_feature_is_a_violation`.
+- **L2** (consistência de modelo: `fit_completion`, `deployed` e instante da
+  decisão): provado por `tlb-detect::tests::model_fit_before_latest_of_inputs_leaks`,
+  `tlb-detect::tests::l2_missing_deployed_is_violation`,
+  `tlb-detect::tests::l2_deployed_after_decision_is_violation` e
+  `tlb-cli/tests/f3_bug_null_model.rs`.
+- **L6** (rótulo via `role: "label"` usado direta ou indiretamente como
+  feature): provado por `tlb-detect::tests::label_used_as_feature_with_other_name_leaks`
+  e pelos testes de propagação em `tlb-detect`.
+- IDs e invariantes estruturais: `tlb-contract::tests::clean_manifest_has_no_violations`
+  e demais testes de I1–I6 em `tlb-contract`.
+- CLI para L1/L2/L6: `tlb-cli/tests/cli_exit_codes.rs` (`t1`–`t5`) e fixtures
+  em `fixtures/refpipes/`.
+
+## F2 — Classes estruturais L3, L5, L7, L8, L9 e L10 + evidências
+
+**Status: parcial.**
+
+Já implementado e testado:
+
+- **L3/L7/L8**: `tlb-cli/tests/f2_flags.rs` (`f2_l3_fixtures`,
+  `f2_l7_fixtures`, `f2_l8_fixtures`) e testes unitários em `tlb-detect`.
+- **L5** (cadeias de vintages): `tlb-cli/tests/f2_flags.rs::f2_l5_vintage_fixtures`,
+  `tlb-detect::tests::l5_revision_released_after_deadline_is_structural_proof`,
+  `tlb-detect::tests::l5_missing_dataset_is_indeterminate_never_safe` e
+  `tlb-detect::tests::l5_clean_chain_has_no_findings`.
+- **L9** (log de protocolo): `tlb-cli/tests/f2_flags.rs::f2_l9_protocol_log_fixtures`
+  e testes de `tlb-protocol`.
+- `tlb-cli/tests/f2_flags.rs::f2_l10_fixtures` apenas comprova que **não há**
+  finding L10 e que o comportamento atual de operadores sem intervalo é L3
+  `Indeterminate`.
+
+Pendente (Etapa 2):
+
+- **L10** não implementada: hoje não há lookup por evidência com
+  `strict_as_of` ou `latest_wins`; `detect_l10` retorna vazio.
+- Evidência endereçada por conteúdo com `chain.json` encadeado por hash e
+  comando de verificação offline/byte alterado detectado.
+- Operador `fit` com escopo declarado gerando parâmetros no grafo de toda
+  transformação que os usa; parâmetro ajustado com dado tardio deve reprovar.
+
+## F3 — Execução isolada e testemunhos
+
+**Status: parcial.**
+
+Já implementado e testado:
+
+- Execução Wasmtime sem WASI/relógio/rede/arquivo, imports restritos a `read`,
+  contrato canônico `read(i32) -> i64` e legado `read(i32) -> i32`:
+  `tlb-sandbox` (testes de lib) e `tlb-cli/tests/f3_wasm_cli.rs`.
+- Classificação de acessos `Allowed`/`Unavailable`/`Undeclared`, sentinela
+  `READ_REFUSED`, isolamento por decisão e limites de recursos:
+  `tlb-sandbox/tests/f3_host_values.rs` e testes de `tlb-sandbox`.
+- Alcance transitivo de fontes via operadores:
+  `tlb-sandbox/tests/f3_feature_reachability.rs` e
+  `tlb-cli/tests/f3_derive_many_sources.rs`.
+- Limitação conhecida (constante pré-calculada não é detectada):
+  `tlb-sandbox::tests::known_limitation_baked_constant_from_future_data_is_not_detected`.
+- Ler fonte sem `value` no contrato canônico falha com `SandboxError::Execution`
+  e saída 1, sem relatório: `tlb-sandbox/tests/e1_missing_value.rs` e
+  `tlb-cli/tests/e1_pending.rs::canonical_read_of_source_without_value_exits_1_without_report`.
+- Operador não implementado sai apenas como `L3 Indeterminate`, sem `FAIL`:
+  `tlb-detect/tests/e1_unimplemented_operator.rs` e
+  `tlb-cli/tests/e1_pending.rs::unimplemented_operator_output_has_no_fail_only_not_verified`.
+- `experiments/normalizacao/` com seis preços em centavos, horários, regra,
+  tabela vazia e sem WAT:
+  `tlb-cli/tests/e1_pending.rs::experiments_normalizacao_has_six_prices_rule_empty_table_and_no_wat`.
+
+Pendente (Etapa 3):
+
+- R0: duas execuções iguais e divergência como erro de experimento.
+- R1: testemunha de cada acesso indevido.
+- R2–R4: alterar/remover fatos futuros mantendo o passado, com host expondo
+  futuro apenas em modo de teste que nunca certifica; desenho precisa ser
+  proposto antes.
+- R5: ainda não definida; precisa ser proposta antes.
+
+## F4 — Gerador de casos, commit-reveal e métricas
+
+**Status: não feito.**
+
+Existe apenas o benchmark de auditoria `tlb-bench` (testes `run_benchmark_returns_ok`,
+`measure_rejects_zero_iterations`). Não existem:
+
+- gerador de casos limpos, vazados e ambíguos com semente;
+- protocolo commit-reveal do hash de gerador, semente, parâmetros, binário e
+  métricas publicado antes de rodar;
+- precisão, recall e falsos positivos por classe com intervalo de confiança.
+
+## F5 — Fuzzing, auditoria de dependências e reprodução
+
+**Status: não feito.**
+
+Não existem:
+
+- alvos `cargo-fuzz` para manifesto, vintages, log e retorno do sandbox;
+- `cargo-audit` / `cargo-deny`, SBOM e verificação de build reproduzível;
+- guia de reprodução completa por terceiro.
+
+## F6 — Schema versionado, gateway e adaptador GFIS
+
+**Status: não feito.**
+
+Existe apenas `Report` com `schema_version: 1` testado por
+`tlb-report::tests::to_json_roundtrips_into_report` e
+`tlb-report::tests::new_and_generate_keep_fields`. Não existem:
+
+- schema JSON versionado da API;
+- gateway que grava `ProtocolLog` automaticamente;
+- adaptador mínimo `tlb-gfis` (formato dos dados GFIS precisa ser perguntado
+  antes de implementar).

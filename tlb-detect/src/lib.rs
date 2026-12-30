@@ -137,6 +137,32 @@ impl StructuralDetector {
             let policy = manifest.task.comparison;
 
             for feature in &decision.features {
+                let finite_upper = matches!(
+                    intervals.get(feature),
+                    Some(Interval::Closed {
+                        hi: Ext::Finite(_),
+                        ..
+                    })
+                );
+                if !finite_upper {
+                    // Declared but unresolved ids (non-Derive operators, derives
+                    // over unresolved inputs, or sources without availability)
+                    // are reported as L3 Indeterminate instead of a proven L1
+                    // violation. Undeclared feature ids remain an I6/L1 failure.
+                    if manifest.sources.iter().any(|s| s.id == *feature)
+                        || manifest.operators.iter().any(|o| o.id == *feature)
+                        || manifest.models.iter().any(|m| m.id == *feature)
+                    {
+                        continue;
+                    }
+                    findings.push(Finding {
+                        class: "L1".to_string(),
+                        verdict: Verdict::Violation,
+                        decision_id: Some(decision.id.clone()),
+                    });
+                    break;
+                }
+
                 let leak =
                     !verify_feature_availability(intervals, feature, decision_time, cutoff, policy);
 
@@ -156,7 +182,8 @@ impl StructuralDetector {
 
     /// L1: feature availability (`latest`, capped by `feature_cutoff`) must not
     /// exceed the decision instant under the configured comparison policy.
-    /// Missing or unknown data is not verified (never PASS).
+    /// Declared but unresolved ids are left to L3 (`Indeterminate`); undeclared
+    /// feature ids are a violation. Missing or unknown data is never PASS.
     pub fn detect_l1(manifest: &PipelineManifest) -> Vec<Finding> {
         let intervals = Lineage::compute_intervals(manifest);
         Self::detect_l1_with(manifest, &intervals)
@@ -618,8 +645,8 @@ impl StructuralDetector {
 
     /// L10 is NOT implemented. Input count is not a heuristic: operators whose
     /// interval cannot be resolved (Conditional, Fit, Window, Opaque, ...) are
-    /// already flagged by L3/L1 when a decision depends on them. This detector
-    /// always returns no findings.
+    /// already flagged by L3 as `Indeterminate` when a decision depends on them.
+    /// This detector always returns no findings.
     fn detect_l10_with(_manifest: &PipelineManifest) -> Vec<Finding> {
         Vec::new()
     }

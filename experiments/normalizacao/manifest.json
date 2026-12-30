@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "task": {
+    "preset": "historical_replay",
+    "comparison": "strict"
+  },
+  "sources": [
+    {
+      "id": "preco_1",
+      "value": 1250,
+      "availability": { "earliest": 900, "latest": 900 }
+    },
+    {
+      "id": "preco_2",
+      "value": 1220,
+      "availability": { "earliest": 910, "latest": 910 }
+    },
+    {
+      "id": "preco_3",
+      "value": 1185,
+      "availability": { "earliest": 920, "latest": 920 }
+    },
+    {
+      "id": "preco_4",
+      "value": 1210,
+      "availability": { "earliest": 930, "latest": 930 }
+    },
+    {
+      "id": "preco_5",
+      "value": 1175,
+      "availability": { "earliest": 940, "latest": 940 }
+    },
+    {
+      "id": "preco_6",
+      "value": 1150,
+      "availability": { "earliest": 950, "latest": 950 }
+    }
+  ],
+  "operators": [],
+  "models": [],
+  "decisions": [
+    {
+      "id": "compra_10h",
+      "time": 1000,
+      "feature_cutoff": 1000,
+      "features": [
+        "preco_1",
+        "preco_2",
+        "preco_3",
+        "preco_4",
+        "preco_5",
+        "preco_6"
+      ]
+    }
+  ]
+}
