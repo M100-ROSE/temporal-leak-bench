@@ -6,6 +6,7 @@ edition = "2021"
 [dependencies]
 tlb-detect = { path = "../tlb-detect" }
 tlb-refpipes = { path = "../tlb-refpipes" }
+serde_json = "1"
 
 [lints]
 workspace = true

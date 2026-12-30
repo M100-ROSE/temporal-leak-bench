@@ -784,6 +784,7 @@ dependencies = [
 name = "tlb-bench"
 version = "0.1.0"
 dependencies = [
+ "serde_json",
  "tlb-detect",
  "tlb-refpipes",
 ]
@@ -840,6 +841,18 @@ dependencies = [
  "tlb-core",
  "tlb-dataset",
  "tlb-lineage",
+ "tlb-manifest",
+]
+
+[[package]]
+name = "tlb-gen"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "tlb-core",
+ "tlb-detect",
  "tlb-manifest",
 ]
 

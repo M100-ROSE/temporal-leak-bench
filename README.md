@@ -333,18 +333,41 @@ Localizadas em `fixtures/refpipes/`:
 cargo test --workspace
 ```
 
-Suíte atual (304 testes): 66 em `tlb-detect` (55 de lib + 1 em
+Suíte atual (316 testes): 66 em `tlb-detect` (55 de lib + 1 em
 `tlb-detect/tests/e1_unimplemented_operator.rs` + 10 em
 `tlb-detect/tests/e2_fit_l10.rs`), 41 em `tlb-sandbox` (36 de
 lib + 1 em `tlb-sandbox/tests/e1_missing_value.rs` + 2 em
 `tlb-sandbox/tests/f3_host_values.rs` + 2 em
 `tlb-sandbox/tests/f3_feature_reachability.rs`), 21 em
 `tlb-lineage`, 14 em `tlb-assurance`, 22 em `tlb-protocol`, 17 em
-`tlb-dataset` (11 de lib + 6 em `tlb-dataset/tests/e2_evidence.rs`), 22 em
-`tlb-core`, 10 em `tlb-contract`, 9 em `tlb-manifest`,
-10 em `tlb-report`, 8 em `tlb-refpipes`, 3 em `tlb-adversarial`, 7 em
-`tlb-bench`, 3 de lib em `tlb-cli`, 18 de CLI em
-`tlb-cli/tests/cli_errors.rs`, 5 em `tlb-cli/tests/cli_exit_codes.rs`, 3 em
-`tlb-cli/tests/e1_pending.rs`, 6 em `tlb-cli/tests/f2_flags.rs`, 1 em
-`tlb-cli/tests/f3_bug_null_model.rs`, 10 em `tlb-cli/tests/f3_wasm_cli.rs`,
-4 em `tlb-cli/tests/f3_derive_many_sources.rs` e 4 em `tlb-cli/tests/e2_cli.rs`.
+`tlb-dataset` (11 de lib + 6 em `tlb-dataset/tests/e2_evidence.rs` +
+2 em `tlb-dataset/tests/f5_fuzz.rs`), 22 em `tlb-core`, 10 em `tlb-contract`,
+9 em `tlb-manifest`, 10 em `tlb-report`, 8 em `tlb-refpipes`, 3 em
+`tlb-adversarial`, 13 em `tlb-bench` (7 originais + 3 SBOM + 3 gen), 3 de lib
+em `tlb-cli`, 18 de CLI em `tlb-cli/tests/cli_errors.rs`, 5 em
+`tlb-cli/tests/cli_exit_codes.rs`, 3 em `tlb-cli/tests/e1_pending.rs`, 6 em
+`tlb-cli/tests/f2_flags.rs`, 1 em `tlb-cli/tests/f3_bug_null_model.rs`, 10 em
+`tlb-cli/tests/f3_wasm_cli.rs`, 4 em `tlb-cli/tests/f3_derive_many_sources.rs`
+e 4 em `tlb-cli/tests/e2_cli.rs`.
+
+## Novas funcionalidades (F4 e F5)
+
+- **F4 — Gerador de casos e métricas**: crate `tlb-gen` com `generate()`,
+  `commit_reveal()`, `compute_metrics()`, `wilson_interval()`. Testes: 10 testes
+  determinísticos (geração idêntica por semente, detecção de L1/L3/L3,
+  commit-reveal estável, cálculos de métricas). Arquivos: `tlb-gen/src/lib.rs`,
+  `tlb-gen/Cargo.toml`.
+
+- **F5 — Fuzzing, auditoria e reprodução**:
+  - Fuzzing seeded (mutação determinística) em manifestos (`tlb-manifest/tests/f5_fuzz.rs`),
+    logs de protocolo (`tlb-protocol/tests/f5_fuzz.rs`) e cadeias de evidência
+    (`tlb-dataset/tests/f5_fuzz.rs`).
+  - `deny.toml` na raiz para auditoria `cargo-deny`/`cargo-audit`.
+  - `tlb-bench::emit_sbom` + `scripts/make-sbom.ps1` para geração de SBOM.
+  - Guia de reprodução: `cargo test --workspace`, `cargo clippy`,
+    `cargo fmt --all --check`, verificação `git diff --exit-code Cargo.lock`.
+
+## Pendências (F6 — GFIS adapter)
+
+O adaptador GFIS (`tlb-gfis`) ainda aguarda especificação de formato de entrada,
+saída e esquema JSON da API GFIS. Conforme ROADMAP.

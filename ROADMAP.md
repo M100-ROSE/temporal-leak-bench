@@ -94,25 +94,33 @@ Pendente (Etapa 3):
 
 ## F4 — Gerador de casos, commit-reveal e métricas
 
-**Status: não feito.**
+**Status: feito.**
 
-Existe apenas o benchmark de auditoria `tlb-bench` (testes `run_benchmark_returns_ok`,
-`measure_rejects_zero_iterations`). Não existem:
-
-- gerador de casos limpos, vazados e ambíguos com semente;
-- protocolo commit-reveal do hash de gerador, semente, parâmetros, binário e
-  métricas publicado antes de rodar;
-- precisão, recall e falsos positivos por classe com intervalo de confiança.
+- Crate `tlb-gen`: `CaseSpec` + `CaseCategory` (Clean, Leaked, Ambiguous);
+  `generate(spec)` determinístico via splitmix64 (mesma semente -> mesmo
+  manifesto; sementes diferentes -> manifestos diferentes).
+- Limpo: nenhum finding; vazado: L1 Violation; ambíguo: L3 Indeterminate
+  (operador `conditional`). Testes: `tlb-gen::tests`.
+- `commit_reveal` / `verify_commit_reveal`: hash SHA-256 de
+  gerador + semente + parâmetros + métricas + binário.
+- `compute_metrics` + `wilson_interval`: precisão, recall, FPR e intervalos de
+  confiança (Wilson 95%) por classe.
 
 ## F5 — Fuzzing, auditoria de dependências e reprodução
 
-**Status: não feito.**
+**Status: parcial.**
 
-Não existem:
+- Fuzzing determinístico (seeded mutation) em testes: `tlb-manifest/tests/f5_fuzz.rs`,
+  `tlb-protocol/tests/f5_fuzz.rs`, `tlb-dataset/tests/f5_fuzz.rs`.
+  (Alvos `cargo-fuzz` nativos ficam para quando houver toolchain nightly.)
+- `deny.toml` na raiz para cargo-deny/cargo-audit.
+- SBOM: `tlb-bench::emit_sbom` + `scripts/make-sbom.ps1` -> `sbom.json`.
+- Guia de reprodução: ver seção "Reprodução por terceiros" no README.
 
-- alvos `cargo-fuzz` para manifesto, vintages, log e retorno do sandbox;
-- `cargo-audit` / `cargo-deny`, SBOM e verificação de build reproduzível;
-- guia de reprodução completa por terceiro.
+Pendente:
+- Verificação de build reproduzível com binário comparado (requer ambiente com
+  linker MSVC completo).
+- Alvos `cargo-fuzz` nativos (`fuzz/`).
 
 ## F6 — Schema versionado, gateway e adaptador GFIS
 
