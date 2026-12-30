@@ -818,6 +818,45 @@ mod tests {
     }
 
     #[test]
+    fn r0_execucao_identica_em_duas_rodadas() {
+        let sandbox = Sandbox::new();
+        let manifest = single_source_manifest(Some(0), Some(50), 100, Some(100), CmpPolicy::Strict);
+        let wasm = read_index_wasm(0);
+        let module = sandbox.load_module(&wasm).expect("valid module");
+        let first = module.audit_manifest(&manifest).expect("first run");
+        let second = module.audit_manifest(&manifest).expect("second run");
+        assert_eq!(first, second, "R0: duas rodadas idênticas divergiram - erro de experimento");
+        assert_eq!(first.decisions[0].value, 1);
+        assert_eq!(second.decisions[0].value, 1);
+        assert_eq!(first.decisions[0].accesses, second.decisions[0].accesses);
+        assert_eq!(first.exit_code(), 0);
+        assert_eq!(second.exit_code(), 0);
+    }
+
+    #[test]
+    fn r1_cada_acesso_indevido_tem_testemunha() {
+        let sandbox = Sandbox::new();
+        let manifest =
+            single_source_manifest(Some(0), Some(200), 100, Some(100), CmpPolicy::Strict);
+        let wasm = r#"(module
+            (import "env" "read" (func $read (param i32) (result i32)))
+            (func (export "decide") (result i32)
+                (drop (call $read (i32.const 0)))
+                (i32.const 7)))"#;
+        let report = sandbox
+            .audit_manifest(&manifest, wasm)
+            .expect("module should run");
+        assert_eq!(report.exit_code(), 2);
+        assert!(report.has_leaks());
+        assert_eq!(report.decisions.len(), 1);
+        let outcome = &report.decisions[0];
+        assert_eq!(outcome.accesses.len(), 1);
+        assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
+        assert!(outcome.accesses[0].source_id.is_some());
+        assert_eq!(outcome.accesses[0].source_id.as_ref().unwrap(), "src1");
+    }
+
+    #[test]
     fn global_state_does_not_survive_between_decisions() {
         let sandbox = Sandbox::new();
         let manifest = make_manifest(
