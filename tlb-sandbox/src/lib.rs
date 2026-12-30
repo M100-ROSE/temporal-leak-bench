@@ -825,7 +825,10 @@ mod tests {
         let module = sandbox.load_module(&wasm).expect("valid module");
         let first = module.audit_manifest(&manifest).expect("first run");
         let second = module.audit_manifest(&manifest).expect("second run");
-        assert_eq!(first, second, "R0: duas rodadas idênticas divergiram - erro de experimento");
+        assert_eq!(
+            first, second,
+            "R0: duas rodadas idênticas divergiram - erro de experimento"
+        );
         assert_eq!(first.decisions[0].value, 1);
         assert_eq!(second.decisions[0].value, 1);
         assert_eq!(first.decisions[0].accesses, second.decisions[0].accesses);

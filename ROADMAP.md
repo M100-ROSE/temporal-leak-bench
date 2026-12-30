@@ -78,10 +78,15 @@ Já implementado e testado:
   tabela vazia e sem WAT:
   `tlb-cli/tests/e1_pending.rs::experiments_normalizacao_has_six_prices_rule_empty_table_and_no_wat`.
 
+Etapa 3 — implementado e testado:
+
+- R0: duas execuções iguais e divergência como erro de experimento —
+  `tlb-sandbox::tests::r0_execucao_identica_em_duas_rodadas`.
+- R1: testemunha de cada acesso indevido —
+  `tlb-sandbox::tests::r1_cada_acesso_indevido_tem_testemunha`.
+
 Pendente (Etapa 3):
 
-- R0: duas execuções iguais e divergência como erro de experimento.
-- R1: testemunha de cada acesso indevido.
 - R2–R4: alterar/remover fatos futuros mantendo o passado, com host expondo
   futuro apenas em modo de teste que nunca certifica; desenho precisa ser
   proposto antes.
