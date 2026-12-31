@@ -10,6 +10,8 @@ sha2 = "0.10"
 tlb-core = { path = "../tlb-core" }
 tlb-detect = { path = "../tlb-detect" }
 tlb-manifest = { path = "../tlb-manifest" }
+tlb-protocol = { path = "../tlb-protocol" }
+tlb-dataset = { path = "../tlb-dataset" }
 
 [lints]
 workspace = true

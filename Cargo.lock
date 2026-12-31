@@ -852,8 +852,10 @@ dependencies = [
  "serde_json",
  "sha2",
  "tlb-core",
+ "tlb-dataset",
  "tlb-detect",
  "tlb-manifest",
+ "tlb-protocol",
 ]
 
 [[package]]
