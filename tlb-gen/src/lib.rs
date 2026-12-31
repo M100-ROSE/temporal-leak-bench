@@ -113,6 +113,12 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
+    // A fonte s0 é entrada do modelo m0 e precisa estar disponível em 40
+    // (latest=40 <= decision_time=100, e earliest=0 <= fit em ambos os casos).
+    if n_sources > 0 {
+        manifest.sources[0].availability.latest = Some(Stamp::new(40));
+    }
+
     // Modelo m0: fit_completion e deployed iguais entre si.
     // Diferença única entre Clean/Leaked: o valor do fit.
     let fit = match spec.category {
@@ -122,7 +128,7 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     };
     manifest.models.push(ModelDecl {
         id: "m0".into(),
-        inputs: vec![],
+        inputs: if n_sources > 0 { vec!["s0".into()] } else { vec![] },
         fit_completion: Stamp::new(fit),
         deployed: Some(Stamp::new(fit)),
     });
@@ -202,8 +208,168 @@ fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
+/// Gera o caso L1 (source latest vs decision_time).
+/// Clean: source latest=50 (antes da decisão) -> nenhum finding.
+/// Leaked: source latest=150 (depois da decisão) -> L1 Violation + L3 Violation em dec0.
+/// Diferença única: latest da fonte usada em dec0 (50 vs 150).
+fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    let mut state = spec.seed;
+    let mut manifest = build_base();
+    let n_sources = spec.sources;
+    let n_decisions = spec.decisions;
+
+    // Sources
+    for i in 0..n_sources {
+        manifest.sources.push(SourceDecl {
+            id: format!("s{}", i),
+            role: None,
+            value: None,
+            availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(SOURCE_LATEST_PAST_BASE)) },
+        });
+    }
+
+    // Escolher índice do "vazamento" determinístico pela seed
+    let leaked_idx = if n_sources > 0 {
+        (next_u64(&mut state) % n_sources as u64) as usize
+    } else { 0 };
+
+    // Para L1 Ambiguous não há veredito "não verificado" definido -> erro
+    if matches!(spec.category, CaseCategory::Ambiguous) {
+        return Err("L1 has no defined Ambiguous verdict".to_string());
+    }
+
+    // Aplicar vazamento: no caso Leaked, a fonte vazada tem latest=150
+    if matches!(spec.category, CaseCategory::Leaked) {
+        manifest.sources[leaked_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
+    }
+
+    // Decisões: dec0 usa a fonte "vazada"; demais usam fontes aleatórias
+    for i in 0..n_decisions {
+        let features: Vec<String> = match spec.category {
+            CaseCategory::Leaked if i == 0 => {
+                if n_sources > 0 { vec![format!("s{}", leaked_idx)] } else { vec![] }
+            }
+            _ => {
+                if n_sources > 0 { vec![format!("s{}", next_u64(&mut state) % n_sources as u64)] } else { vec![] }
+            }
+        };
+        manifest.decisions.push(DecisionDecl {
+            id: format!("dec{}", i),
+            time: Stamp::new(DECISION_TIME),
+            feature_cutoff: Some(Stamp::new(DECISION_TIME)),
+            features,
+            model: None,
+        });
+    }
+
+    // Expected: Clean -> vazio; Leaked -> L1 Violation + L3 Violation (mesma decisão)
+    let expected = if spec.category == CaseCategory::Clean {
+        vec![]
+    } else {
+        vec![
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
+        ]
+    };
+
+    Ok(GeneratedCase {
+        manifest,
+        vintages: None,
+        protocol_log: None,
+        evidence: None,
+        expected,
+    })
+}
+
+/// Gera o caso L3 (intervalo da fonte usada ausente / presente).
+/// Clean: fonte com availability (latest=50) -> nenhum finding.
+/// Leaked: fonte SEM availability (latest=None) -> L3 Indeterminate.
+/// Ambiguous: operador Conditional como feature -> L3 Indeterminate.
+/// Diferença única (Clean vs Leaked): latest da fonte em dec0 (Some(50) vs None).
+fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    let mut state = spec.seed;
+    let mut manifest = build_base();
+    let n_sources = spec.sources;
+    let n_decisions = spec.decisions;
+
+    // Sources
+    for i in 0..n_sources {
+        manifest.sources.push(SourceDecl {
+            id: format!("s{}", i),
+            role: None,
+            value: None,
+            availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(SOURCE_LATEST_PAST_BASE)) },
+        });
+    }
+
+    // Índice da fonte usada em dec0 (escolhido determinísticamente)
+    let target_idx = if n_sources > 0 {
+        (next_u64(&mut state) % n_sources as u64) as usize
+    } else { 0 };
+
+    // Operador Conditional para Ambiguous
+    let mut cond_op_id = None;
+    if matches!(spec.category, CaseCategory::Ambiguous) {
+        cond_op_id = Some(format!("op_amb_{}", spec.seed));
+        manifest.operators.push(OperatorDecl {
+            id: cond_op_id.clone().unwrap(),
+            kind: OperatorKind::Conditional,
+            inputs: if n_sources > 0 { vec!["s0".into()] } else { vec![] },
+            max_delay_seconds: 0,
+            closed_at: None,
+            lateness: None,
+            branches: None,
+        });
+    }
+
+    // Aplicar diferença Clean vs Leaked: latest da fonte alvo
+    if matches!(spec.category, CaseCategory::Leaked) {
+        manifest.sources[target_idx].availability.latest = None;
+    }
+
+    // Decisões
+    for i in 0..n_decisions {
+        let features: Vec<String> = match spec.category {
+            CaseCategory::Ambiguous => {
+                if let Some(ref op_id) = cond_op_id {
+                    vec![op_id.clone()]
+                } else { vec![] }
+            }
+            CaseCategory::Leaked if i == 0 => {
+                if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
+            }
+            _ => {
+                if n_sources > 0 { vec![format!("s{}", next_u64(&mut state) % n_sources as u64)] } else { vec![] }
+            }
+        };
+        manifest.decisions.push(DecisionDecl {
+            id: format!("dec{}", i),
+            time: Stamp::new(DECISION_TIME),
+            feature_cutoff: Some(Stamp::new(DECISION_TIME)),
+            features,
+            model: None,
+        });
+    }
+
+    let expected = match spec.category {
+        CaseCategory::Clean => vec![],
+        CaseCategory::Leaked => vec![ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) }],
+        CaseCategory::Ambiguous => {
+            // Conditional operator em todas as decisões -> L3 Indeterminate para cada decisão
+            (0..n_decisions).map(|i| ExpectedCase { class: "L3".into(), decision_id: Some(format!("dec{}", i)) }).collect()
+        }
+    };
+
+    Ok(GeneratedCase {
+        manifest,
+        vintages: None,
+        protocol_log: None,
+        evidence: None,
+        expected,
+    })
+}
+
 // Placeholders para classes ainda não implementadas.
-fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> { Err(format!("l3 not implemented")) }
 fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> { Err(format!("l5 not implemented")) }
 fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> { Err(format!("l7 not implemented")) }
 fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> { Err(format!("l8 not implemented")) }
@@ -213,9 +379,9 @@ fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> { Err(format!(
 /// Despacha a geração por leak class, sem braço catch-all.
 pub fn generate(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     match spec.target {
-        LeakClass::L1 => unimplemented(LeakClass::L1),
+        LeakClass::L1 => generate_l1(spec),
         LeakClass::L2 => generate_l2(spec),
-        LeakClass::L3 => unimplemented(LeakClass::L3),
+        LeakClass::L3 => generate_l3(spec),
         LeakClass::L5 => unimplemented(LeakClass::L5),
         LeakClass::L6 => generate_l6(spec),
         LeakClass::L7 => unimplemented(LeakClass::L7),
@@ -519,6 +685,44 @@ mod tests {
         assert!(matched, "expected {:?}, detected {:?}", case.expected, detected);
     }
 
+    // Testes restaurados (existiam antes da refatoração)
+    #[test]
+    fn clean_case_produces_no_findings() {
+        let spec = CaseSpec::new(123u64, CaseCategory::Clean, 4, 3, LeakClass::L1);
+        let case = generate(&spec).unwrap();
+        let findings = run_detector(&case.manifest);
+        // Clean: todas as fontes disponíveis antes da decisão, política strict -> sem findings.
+        assert!(
+            findings.is_empty(),
+            "clean case should have no findings, got: {:?}",
+            findings
+        );
+    }
+
+    #[test]
+    fn leaked_case_produces_l1_violation() {
+        let spec = CaseSpec::new(456u64, CaseCategory::Leaked, 4, 3, LeakClass::L1);
+        let case = generate(&spec).unwrap();
+        let findings = run_detector(&case.manifest);
+        let has_l1 = findings.iter().any(|(c, _, v)| *c == "L1" && *v == Verdict::Violation);
+        assert!(has_l1, "leaked case should contain an L1 Violation, got: {:?}", findings);
+    }
+
+    #[test]
+    fn ambiguous_case_produces_l3_indeterminate() {
+        let spec = CaseSpec::new(789u64, CaseCategory::Ambiguous, 4, 3, LeakClass::L3);
+        let case = generate(&spec).unwrap();
+        let findings = run_detector(&case.manifest);
+        let has_l3_indet = findings
+            .iter()
+            .any(|(c, _, v)| *c == "L3" && *v == Verdict::Indeterminate);
+        assert!(
+            has_l3_indet,
+            "ambiguous case should contain L3 Indeterminate, got: {:?}",
+            findings
+        );
+    }
+
     #[test]
     fn l2_leaked_and_clean_differ_only_in_fit() {
         let clean = CaseSpec::new(123u64, CaseCategory::Clean, 4, 3, LeakClass::L2);
@@ -559,7 +763,7 @@ mod tests {
 
     #[test]
     fn unimplemented_class_returns_error() {
-        let spec = CaseSpec::new(1u64, CaseCategory::Clean, 4, 3, LeakClass::L1);
+        let spec = CaseSpec::new(1u64, CaseCategory::Clean, 4, 3, LeakClass::L5);
         assert!(generate(&spec).is_err());
     }
 
