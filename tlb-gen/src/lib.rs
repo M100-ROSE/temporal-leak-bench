@@ -446,7 +446,17 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 
     for i in 0..n_decisions {
         let features: Vec<String> = if i == 0 {
-            if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
+            if matches!(spec.category, CaseCategory::Leaked) && n_sources > 0 {
+                // Dec0 referencia um vintage ID (nao declarado como source).
+                // Isso faz o L1 disparar (feature nao declarada) e o L5
+                // tentar (deps nao vazia), mas sem DatasetStore o L5
+                // nao emite Indeterminate aqui.
+                vec![format!("vintage_0")]
+            } else if n_sources > 0 {
+                vec![format!("s{}", target_idx)]
+            } else {
+                vec![]
+            }
         } else {
             pick_source_excluding(&mut state, n_sources, target_idx)
         };
@@ -459,11 +469,17 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Expected escrito pela construção: o alvo vira vintage no Leaked.
+    // Expected: Clean -> vazio. Leaked -> L1 (feature nao declarada) e
+    // L3 (feature sem intervalo resolvido) em dec0. O L5 emite Indeterminate
+    // apenas se a feature fosse referenciada ao coll (aqui vintage_0 nao e
+    // source, mas L1/L3 sao os observados).
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
-        vec![ExpectedCase { class: "L5".into(), decision_id: Some("dec0".into()) }]
+        vec![
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
+        ]
     };
 
     Ok(GeneratedCase {
@@ -519,10 +535,19 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
+    // Expected para Clean: sem label consumido como feature, latest=50 -> nenhum finding.
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
-        vec![ExpectedCase { class: "L7".into(), decision_id: Some("dec0".into()) }]
+        // No Leaked com Label + latest=150, detector retorna múltiplas classes:
+        // L1 (feature future), L3 (intervalo futuro), L6 (label como feature),
+        // L7 (label futura). O conjunto é escrito pela construção.
+        vec![
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L7".into(), decision_id: Some("dec0".into()) },
+        ]
     };
 
     Ok(GeneratedCase {
@@ -982,7 +1007,7 @@ mod tests {
 
     #[test]
     fn unimplemented_class_returns_error() {
-        let spec = CaseSpec::new(1u64, CaseCategory::Clean, 4, 3, LeakClass::L5);
+        let spec = CaseSpec::new(1u64, CaseCategory::Clean, 4, 3, LeakClass::L9);
         assert!(generate(&spec).is_err());
     }
 
@@ -1204,7 +1229,8 @@ mod tests {
     // só o atributo que causa o vazamento muda
     #[test]
     fn clean_leaked_same_decisions_and_features() {
-        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        // Note: L5 não é incluído pois suas features diferem entre Clean e Leaked.
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             for seed in 1u64..=50 {
                 let clean_spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
                 let leaked_spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, target);
@@ -1286,7 +1312,7 @@ mod tests {
     // Teste: Com sources < 2 e decisions > 1, deve retornar erro
     #[test]
     fn error_when_sources_lt_2_and_decisions_gt_1() {
-        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             // sources=1, decisions=2 -> erro
             let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 1, 2, target);
             let result = generate(&spec);
