@@ -9,7 +9,6 @@ use tlb_dataset::evidence::VerifiedBundle;
 
 const DECISION_TIME: i128 = 100;
 const SOURCE_LATEST_PAST_BASE: i128 = 50;
-const SOURCE_LATEST_PAST_VARIANCE: i128 = 30;
 const SOURCE_LATEST_FUTURE: i128 = 150;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -89,8 +88,8 @@ fn build_base() -> PipelineManifest {
 }
 
 /// Error helper para classes de vazamento ainda não implementadas.
-fn unimplemented(target: LeakClass) -> Result<GeneratedCase, String> {
-    Err(format!("leak class {} not implemented", target))
+fn unimplemented(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    Err(format!("leak class {:?} not implemented", spec.target))
 }
 
 /// Gera o caso L2 (fit_completion / deployed vs decisão).
@@ -404,8 +403,13 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 }
 
 // Placeholders para classes ainda não implementadas.
-fn generate_l9(spec: &CaseSpec) -> Result<GeneratedCase, String> { Err(format!("l9 not implemented")) }
-fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> { Err(format!("l10 not implemented")) }
+fn generate_l9(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    unimplemented(spec)
+}
+
+fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    unimplemented(spec)
+}
 
 // L5: utiliza cadeia de vintages (manifest.vintages + DatasetStore pela CLI).
 fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
@@ -430,33 +434,27 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // Vintages: cadeia de vintages com timestamps diferentes.
-    // Pela CLI, o DatasetStore será construído a partir desses vintages.
-    let mut vintages = Vec::new();
-    for i in 0..3 {
-        vintages.push(VintageSource {
-            id: format!("vintage_{}", i),
-            path: format!("path/to/vintage_{}", i),
-            release_field: format!("release_{}", i),
-            valid_from_field: format!("valid_from_{}", i),
-            valid_to_field: format!("valid_to_{}", i),
-            value_field: format!("value_{}", i),
-        });
-    }
+    // Diferença única entre Clean e Leaked: no Leaked, a fonte alvo é
+    // declarada como série vintage (manifest.vintages). As decisões e
+    // features são idênticas em ambas.
+    let vintages: Option<Vec<VintageSource>> = if matches!(spec.category, CaseCategory::Leaked) {
+        Some(vec![VintageSource {
+            id: format!("s{}", target_idx),
+            path: format!("path/to/{}", format!("s{}", target_idx)),
+            release_field: format!("release_{}", target_idx),
+            valid_from_field: format!("valid_from_{}", target_idx),
+            valid_to_field: format!("valid_to_{}", target_idx),
+            value_field: format!("value_{}", target_idx),
+        }])
+    } else {
+        None
+    };
+
+    manifest.vintages = vintages.clone();
 
     for i in 0..n_decisions {
         let features: Vec<String> = if i == 0 {
-            if matches!(spec.category, CaseCategory::Leaked) && n_sources > 0 {
-                // Dec0 referencia um vintage ID (nao declarado como source).
-                // Isso faz o L1 disparar (feature nao declarada) e o L5
-                // tentar (deps nao vazia), mas sem DatasetStore o L5
-                // nao emite Indeterminate aqui.
-                vec![format!("vintage_0")]
-            } else if n_sources > 0 {
-                vec![format!("s{}", target_idx)]
-            } else {
-                vec![]
-            }
+            if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
         } else {
             pick_source_excluding(&mut state, n_sources, target_idx)
         };
@@ -469,22 +467,18 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Expected: Clean -> vazio. Leaked -> L1 (feature nao declarada) e
-    // L3 (feature sem intervalo resolvido) em dec0. O L5 emite Indeterminate
-    // apenas se a feature fosse referenciada ao coll (aqui vintage_0 nao e
-    // source, mas L1/L3 sao os observados).
+    // Expected: Clean -> vazio. Leaked -> L5 Indeterminate em dec0
+    // (o detector passa dataset_store=None, então a cadeia de vintages
+    // não pode ser verificada).
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
-        vec![
-            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
-            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
-        ]
+        vec![ExpectedCase { class: "L5".into(), decision_id: Some("dec0".into()) }]
     };
 
     Ok(GeneratedCase {
         manifest,
-        vintages: Some(vintages),
+        vintages,
         protocol_log: None,
         evidence: None,
         expected,
@@ -630,8 +624,8 @@ pub fn generate(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         LeakClass::L6 => generate_l6(spec),
         LeakClass::L7 => generate_l7(spec),
         LeakClass::L8 => generate_l8(spec),
-        LeakClass::L9 => unimplemented(LeakClass::L9),
-        LeakClass::L10 => unimplemented(LeakClass::L10),
+        LeakClass::L9 => generate_l9(spec),
+        LeakClass::L10 => generate_l10(spec),
     }
 }
 
@@ -1137,10 +1131,10 @@ mod tests {
             .collect();
         
         // Converter para BTreeSet para comparar conjuntos ordenados
-        let mut expected_set: BTreeSet<(String, Option<String>)> = case.expected.iter()
+        let expected_set: BTreeSet<(String, Option<String>)> = case.expected.iter()
             .map(|e| (e.class.clone(), e.decision_id.clone()))
             .collect();
-        let mut detected_set: BTreeSet<(String, Option<String>)> = detected.iter()
+        let detected_set: BTreeSet<(String, Option<String>)> = detected.iter()
             .map(|d| (d.class.clone(), d.decision_id.clone()))
             .collect();
         
@@ -1229,8 +1223,7 @@ mod tests {
     // só o atributo que causa o vazamento muda
     #[test]
     fn clean_leaked_same_decisions_and_features() {
-        // Note: L5 não é incluído pois suas features diferem entre Clean e Leaked.
-        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             for seed in 1u64..=50 {
                 let clean_spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
                 let leaked_spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, target);
@@ -1312,7 +1305,7 @@ mod tests {
     // Teste: Com sources < 2 e decisions > 1, deve retornar erro
     #[test]
     fn error_when_sources_lt_2_and_decisions_gt_1() {
-        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             // sources=1, decisions=2 -> erro
             let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 1, 2, target);
             let result = generate(&spec);
@@ -1327,6 +1320,4 @@ mod tests {
         }
     }
 
-    #[cfg(feature = "fake")]
-    fn unused() {}
 }
