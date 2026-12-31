@@ -98,6 +98,10 @@ fn unimplemented(target: LeakClass) -> Result<GeneratedCase, String> {
 /// Leaked: fit=150 deployed=150 -> L2 Violation em dec0.
 /// Diferença única: valor de fit_completion (deployed igual ao fit).
 fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    // Validação: sources < 2 e decisions > 1 -> erro
+    if spec.sources < 2 && spec.decisions > 1 {
+        return Err("sources must be >= 2 when decisions > 1".to_string());
+    }
     let mut state = spec.seed;
     let mut manifest = build_base();
     let n_sources = spec.sources;
@@ -163,6 +167,10 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 /// Clean: mesma fonte sem role Label -> nenhum finding.
 /// Diferença única: o campo role da fonte.
 fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    // Validação: sources < 2 e decisions > 1 -> erro
+    if spec.sources < 2 && spec.decisions > 1 {
+        return Err("sources must be >= 2 when decisions > 1".to_string());
+    }
     let mut state = spec.seed;
     let mut manifest = build_base();
 
@@ -211,8 +219,12 @@ fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 /// Gera o caso L1 (source latest vs decision_time).
 /// Clean: source latest=50 (antes da decisão) -> nenhum finding.
 /// Leaked: source latest=150 (depois da decisão) -> L1 Violation + L3 Violation em dec0.
-/// Diferença única: latest da fonte usada em dec0 (50 vs 150).
+/// Diferença única: latest da fonte alvo usada em dec0 (50 vs 150).
 fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    // Validação: sources < 2 e decisions > 1 -> erro
+    if spec.sources < 2 && spec.decisions > 1 {
+        return Err("sources must be >= 2 when decisions > 1".to_string());
+    }
     let mut state = spec.seed;
     let mut manifest = build_base();
     let n_sources = spec.sources;
@@ -228,30 +240,29 @@ fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Escolher índice do "vazamento" determinístico pela seed
-    let leaked_idx = if n_sources > 0 {
+    // Índice do alvo (fonte usada em dec0), escolhido determinístico pela seed.
+    // Sorteado da mesma forma nas duas categorias (Clean e Leaked).
+    let target_idx = if n_sources > 0 {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // Para L1 Ambiguous não há veredito "não verificado" definido -> erro
+    // L1 Ambiguous não tem veredito "não verificado" definido -> erro
     if matches!(spec.category, CaseCategory::Ambiguous) {
         return Err("L1 has no defined Ambiguous verdict".to_string());
     }
 
-    // Aplicar vazamento: no caso Leaked, a fonte vazada tem latest=150
+    // Diferença única entre Clean e Leaked: latest da fonte alvo.
     if matches!(spec.category, CaseCategory::Leaked) {
-        manifest.sources[leaked_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
+        manifest.sources[target_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
     }
 
-    // Decisões: dec0 usa a fonte "vazada"; demais usam fontes aleatórias
+    // Decisões: dec0 usa o alvo; as demais decisões nunca o usam (sorteio
+    // determinístico excluindo o alvo, idêntico nas duas categorias).
     for i in 0..n_decisions {
-        let features: Vec<String> = match spec.category {
-            CaseCategory::Leaked if i == 0 => {
-                if n_sources > 0 { vec![format!("s{}", leaked_idx)] } else { vec![] }
-            }
-            _ => {
-                if n_sources > 0 { vec![format!("s{}", next_u64(&mut state) % n_sources as u64)] } else { vec![] }
-            }
+        let features: Vec<String> = if i == 0 {
+            if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
+        } else {
+            pick_source_excluding(&mut state, n_sources, target_idx)
         };
         manifest.decisions.push(DecisionDecl {
             id: format!("dec{}", i),
@@ -262,7 +273,7 @@ fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Expected: Clean -> vazio; Leaked -> L1 Violation + L3 Violation (mesma decisão)
+    // Expected: Clean -> vazio; Leaked -> L1 Violation + L3 Violation em dec0
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
@@ -281,12 +292,32 @@ fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
+/// Sorteia um índice de fonte 0..n_sources, excluindo `exclude`. Retorna None
+/// se não houver outra fonte disponível (n_sources <= 1).
+fn pick_source_excluding(state: &mut u64, n_sources: usize, exclude: usize) -> Vec<String> {
+    if n_sources <= 1 {
+        return vec![];
+    }
+    // tenta até encontrar um índice diferente de exclude (número limitado para evitar loop)
+    for _ in 0..64 {
+        let r = (next_u64(state) % n_sources as u64) as usize;
+        if r != exclude {
+            return vec![format!("s{}", r)];
+        }
+    }
+    vec![]
+}
+
 /// Gera o caso L3 (intervalo da fonte usada ausente / presente).
 /// Clean: fonte com availability (latest=50) -> nenhum finding.
 /// Leaked: fonte SEM availability (latest=None) -> L3 Indeterminate.
 /// Ambiguous: operador Conditional como feature -> L3 Indeterminate.
-/// Diferença única (Clean vs Leaked): latest da fonte em dec0 (Some(50) vs None).
+/// Diferença única (Clean vs Leaked): latest da fonte alvo em dec0 (Some(50) vs None).
 fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
+    // Validação: sources < 2 e decisions > 1 -> erro
+    if spec.sources < 2 && spec.decisions > 1 {
+        return Err("sources must be >= 2 when decisions > 1".to_string());
+    }
     let mut state = spec.seed;
     let mut manifest = build_base();
     let n_sources = spec.sources;
@@ -302,12 +333,13 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Índice da fonte usada em dec0 (escolhido determinísticamente)
+    // Índice do alvo (fonte usada em dec0), sorteado da mesma forma
+    // nas duas categorias (Clean e Leaked).
     let target_idx = if n_sources > 0 {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // Operador Conditional para Ambiguous
+    // Operador Conditional para Ambiguous (depende de s0)
     let mut cond_op_id = None;
     if matches!(spec.category, CaseCategory::Ambiguous) {
         cond_op_id = Some(format!("op_amb_{}", spec.seed));
@@ -322,12 +354,13 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Aplicar diferença Clean vs Leaked: latest da fonte alvo
+    // Diferença única entre Clean e Leaked: latest da fonte alvo.
     if matches!(spec.category, CaseCategory::Leaked) {
         manifest.sources[target_idx].availability.latest = None;
     }
 
-    // Decisões
+    // Decisões: dec0 usa o alvo; as demais nunca o usam (sorteio
+    // determinístico excluindo o alvo, idêntico nas duas categorias).
     for i in 0..n_decisions {
         let features: Vec<String> = match spec.category {
             CaseCategory::Ambiguous => {
@@ -338,9 +371,10 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
             CaseCategory::Leaked if i == 0 => {
                 if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
             }
-            _ => {
-                if n_sources > 0 { vec![format!("s{}", next_u64(&mut state) % n_sources as u64)] } else { vec![] }
+            CaseCategory::Clean if i == 0 => {
+                if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
             }
+            _ => pick_source_excluding(&mut state, n_sources, target_idx),
         };
         manifest.decisions.push(DecisionDecl {
             id: format!("dec{}", i),
@@ -878,6 +912,154 @@ mod tests {
         let (l, u) = wilson_interval(1, 1, 1.96);
         assert!(l > 0.0 && l < 1.0);
         assert!((u - 1.0).abs() < 1e-9);
+    }
+
+    // ===== Testes de comparação massiva (200 sementes) =====
+    // Estes testes comparam o conjunto inteiro (classe, decision_id) de expected com o detector
+    // para TODAS as classes implementadas. Devem falhar em L1 e L3 antes da correção.
+
+    fn compare_expected_vs_detected(target: LeakClass, category: CaseCategory, seed: u64) -> Result<(), String> {
+        let spec = CaseSpec::new(seed, category, 4, 3, target);
+        let case = generate(&spec).map_err(|e| format!("generate error: {}", e))?;
+        let detected_tuples = run_detector(&case.manifest);
+        let detected: Vec<DetectedCase> = detected_tuples.into_iter()
+            .map(|(c, d, _)| DetectedCase { class: c, decision_id: d })
+            .collect();
+        
+        // Converter para BTreeSet para comparar conjuntos ordenados
+        let mut expected_set: BTreeSet<(String, Option<String>)> = case.expected.iter()
+            .map(|e| (e.class.clone(), e.decision_id.clone()))
+            .collect();
+        let mut detected_set: BTreeSet<(String, Option<String>)> = detected.iter()
+            .map(|d| (d.class.clone(), d.decision_id.clone()))
+            .collect();
+        
+        if expected_set != detected_set {
+            return Err(format!(
+                "Mismatch for target {:?} category {:?} seed {}: expected={:?}, detected={:?}",
+                target, category, seed, expected_set, detected_set
+            ));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l1_clean() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L1, CaseCategory::Clean, seed)
+                .expect(&format!("L1 Clean seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l1_leaked() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L1, CaseCategory::Leaked, seed)
+                .expect(&format!("L1 Leaked seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l3_clean() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L3, CaseCategory::Clean, seed)
+                .expect(&format!("L3 Clean seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l3_leaked() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L3, CaseCategory::Leaked, seed)
+                .expect(&format!("L3 Leaked seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l3_ambiguous() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L3, CaseCategory::Ambiguous, seed)
+                .expect(&format!("L3 Ambiguous seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l2_clean() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L2, CaseCategory::Clean, seed)
+                .expect(&format!("L2 Clean seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l2_leaked() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L2, CaseCategory::Leaked, seed)
+                .expect(&format!("L2 Leaked seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l6_clean() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L6, CaseCategory::Clean, seed)
+                .expect(&format!("L6 Clean seed {} failed", seed));
+        }
+    }
+
+    #[test]
+    fn mass_test_200_seeds_l6_leaked() {
+        for seed in 1u64..=200 {
+            compare_expected_vs_detected(LeakClass::L6, CaseCategory::Leaked, seed)
+                .expect(&format!("L6 Leaked seed {} failed", seed));
+        }
+    }
+
+    // Teste: Clean e Leaked da mesma semente têm mesmas decisões e features,
+    // só o atributo que causa o vazamento muda
+    #[test]
+    fn clean_leaked_same_decisions_and_features() {
+        for target in [LeakClass::L1, LeakClass::L3, LeakClass::L6] {
+            for seed in 1u64..=50 {
+                let clean_spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+                let leaked_spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, target);
+                let clean_case = generate(&clean_spec).unwrap();
+                let leaked_case = generate(&leaked_spec).unwrap();
+                
+                // Mesmas decisões (ids, times, feature_cutoff, models, features)
+                assert_eq!(clean_case.manifest.decisions.len(), leaked_case.manifest.decisions.len(),
+                    "decisions count differs for {:?} seed {}", target, seed);
+                for (c, l) in clean_case.manifest.decisions.iter().zip(leaked_case.manifest.decisions.iter()) {
+                    assert_eq!(c.id, l.id, "decision id differs for {:?} seed {}", target, seed);
+                    assert_eq!(c.time, l.time, "decision time differs for {:?} seed {}", target, seed);
+                    assert_eq!(c.feature_cutoff, l.feature_cutoff, "feature_cutoff differs for {:?} seed {}", target, seed);
+                    assert_eq!(c.model, l.model, "model differs for {:?} seed {}", target, seed);
+                    // Features devem ser idênticas; só o atributo da fonte muda
+                    assert_eq!(c.features, l.features, "features differ for {:?} seed {}", target, seed);
+                }
+                
+                // Mesmas fontes (exceto o atributo de vazamento)
+                assert_eq!(clean_case.manifest.sources.len(), leaked_case.manifest.sources.len());
+            }
+        }
+    }
+
+    // Teste: Com sources < 2 e decisions > 1, deve retornar erro
+    #[test]
+    fn error_when_sources_lt_2_and_decisions_gt_1() {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L6] {
+            // sources=1, decisions=2 -> erro
+            let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 1, 2, target);
+            let result = generate(&spec);
+            assert!(result.is_err(), "expected error for sources=1 decisions=2 target={:?}", target);
+            
+            // sources=1, decisions=3 -> erro
+            let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 1, 3, target);
+            let result = generate(&spec);
+            assert!(result.is_err(), "expected error for sources=1 decisions=3 target={:?}", target);
+            
+            // sources=0, decisions=2 -> erro (mas spec.sources já é max(1), então testar sources=1)
+        }
     }
 
     #[cfg(feature = "fake")]
