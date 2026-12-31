@@ -1,6 +1,7 @@
 # PROGRESSO — temporal-leak-bench
 
 ## Último commit
+- `1f31105` — docs: add PROGRESSO.md with Etapa 1 status and environment blocker
 - `7834e64` — refactor: remove gen_seed_test macro and generated seed tests (Etapa 1)
 
 ## Etapa 1 — correções
