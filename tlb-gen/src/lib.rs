@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+﻿use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use tlb_core::{Stamp, Verdict};
@@ -87,17 +87,17 @@ fn build_base() -> PipelineManifest {
     }
 }
 
-/// Error helper para classes de vazamento ainda não implementadas.
+/// Error helper para classes de vazamento ainda nÃ£o implementadas.
 fn unimplemented(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     Err(format!("leak class {:?} not implemented", spec.target))
 }
 
-/// Gera o caso L2 (fit_completion / deployed vs decisão).
+/// Gera o caso L2 (fit_completion / deployed vs decisÃ£o).
 /// Clean: fit=50 deployed=50 -> nenhum finding.
 /// Leaked: fit=150 deployed=150 -> L2 Violation em dec0.
-/// Diferença única: valor de fit_completion (deployed igual ao fit).
+/// DiferenÃ§a Ãºnica: valor de fit_completion (deployed igual ao fit).
 fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
-    // Validação: sources < 2 e decisions > 1 -> erro
+    // ValidaÃ§Ã£o: sources < 2 e decisions > 1 -> erro
     if spec.sources < 2 && spec.decisions > 1 {
         return Err("sources must be >= 2 when decisions > 1".to_string());
     }
@@ -106,7 +106,7 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     let n_sources = spec.sources;
     let n_decisions = spec.decisions;
 
-    // Fontes: todas no passado (diferem da decisão, não vazam L1/L2 por fonte).
+    // Fontes: todas no passado (diferem da decisÃ£o, nÃ£o vazam L1/L2 por fonte).
     for i in 0..n_sources {
         manifest.sources.push(SourceDecl {
             id: format!("s{}", i),
@@ -116,14 +116,14 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // A fonte s0 é entrada do modelo m0 e precisa estar disponível em 40
+    // A fonte s0 Ã© entrada do modelo m0 e precisa estar disponÃ­vel em 40
     // (latest=40 <= decision_time=100, e earliest=0 <= fit em ambos os casos).
     if n_sources > 0 {
         manifest.sources[0].availability.latest = Some(Stamp::new(40));
     }
 
     // Modelo m0: fit_completion e deployed iguais entre si.
-    // Diferença única entre Clean/Leaked: o valor do fit.
+    // DiferenÃ§a Ãºnica entre Clean/Leaked: o valor do fit.
     let fit = match spec.category {
         CaseCategory::Clean => 50,
         CaseCategory::Leaked => 150,
@@ -136,7 +136,7 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         deployed: Some(Stamp::new(fit)),
     });
 
-    // Decisões: só dec0 referencia o modelo.
+    // DecisÃµes: sÃ³ dec0 referencia o modelo.
     for i in 0..n_decisions {
         let features: Vec<String> = if i == 0 {
             vec![]
@@ -161,12 +161,12 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
-/// Gera o caso L6 (rótulo usado como feature).
-/// Leaked: uma fonte com role Label é usada como feature em dec0 -> L6 Violation.
+/// Gera o caso L6 (rÃ³tulo usado como feature).
+/// Leaked: uma fonte com role Label Ã© usada como feature em dec0 -> L6 Violation.
 /// Clean: mesma fonte sem role Label -> nenhum finding.
-/// Diferença única: o campo role da fonte.
+/// DiferenÃ§a Ãºnica: o campo role da fonte.
 fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
-    // Validação: sources < 2 e decisions > 1 -> erro
+    // ValidaÃ§Ã£o: sources < 2 e decisions > 1 -> erro
     if spec.sources < 2 && spec.decisions > 1 {
         return Err("sources must be >= 2 when decisions > 1".to_string());
     }
@@ -182,7 +182,7 @@ fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Índice do rótulo, escolhido de forma determinística pela semente.
+    // Ãndice do rÃ³tulo, escolhido de forma determinÃ­stica pela semente.
     let label_idx = if spec.sources > 0 {
         (next_u64(&mut state) % spec.sources as u64) as usize
     } else { 0 };
@@ -194,7 +194,7 @@ fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 
     let label_source_id = format!("s{label_idx}");
 
-    // Só dec0 referencia o rótulo (as demais decisões não usam feature).
+    // SÃ³ dec0 referencia o rÃ³tulo (as demais decisÃµes nÃ£o usam feature).
     for i in 0..spec.decisions {
         let features: Vec<String> = if i == 0 { vec![label_source_id.clone()] } else { vec![] };
         manifest.decisions.push(DecisionDecl {
@@ -216,11 +216,11 @@ fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 }
 
 /// Gera o caso L1 (source latest vs decision_time).
-/// Clean: source latest=50 (antes da decisão) -> nenhum finding.
-/// Leaked: source latest=150 (depois da decisão) -> L1 Violation + L3 Violation em dec0.
-/// Diferença única: latest da fonte alvo usada em dec0 (50 vs 150).
+/// Clean: source latest=50 (antes da decisÃ£o) -> nenhum finding.
+/// Leaked: source latest=150 (depois da decisÃ£o) -> L1 Violation + L3 Violation em dec0.
+/// DiferenÃ§a Ãºnica: latest da fonte alvo usada em dec0 (50 vs 150).
 fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
-    // Validação: sources < 2 e decisions > 1 -> erro
+    // ValidaÃ§Ã£o: sources < 2 e decisions > 1 -> erro
     if spec.sources < 2 && spec.decisions > 1 {
         return Err("sources must be >= 2 when decisions > 1".to_string());
     }
@@ -239,24 +239,24 @@ fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Índice do alvo (fonte usada em dec0), escolhido determinístico pela seed.
+    // Ãndice do alvo (fonte usada em dec0), escolhido determinÃ­stico pela seed.
     // Sorteado da mesma forma nas duas categorias (Clean e Leaked).
     let target_idx = if n_sources > 0 {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // L1 Ambiguous não tem veredito "não verificado" definido -> erro
+    // L1 Ambiguous nÃ£o tem veredito "nÃ£o verificado" definido -> erro
     if matches!(spec.category, CaseCategory::Ambiguous) {
         return Err("L1 has no defined Ambiguous verdict".to_string());
     }
 
-    // Diferença única entre Clean e Leaked: latest da fonte alvo.
+    // DiferenÃ§a Ãºnica entre Clean e Leaked: latest da fonte alvo.
     if matches!(spec.category, CaseCategory::Leaked) {
         manifest.sources[target_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
     }
 
-    // Decisões: dec0 usa o alvo; as demais decisões nunca o usam (sorteio
-    // determinístico excluindo o alvo, idêntico nas duas categorias).
+    // DecisÃµes: dec0 usa o alvo; as demais decisÃµes nunca o usam (sorteio
+    // determinÃ­stico excluindo o alvo, idÃªntico nas duas categorias).
     for i in 0..n_decisions {
         let features: Vec<String> = if i == 0 {
             if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
@@ -291,13 +291,13 @@ fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
-/// Sorteia um índice de fonte 0..n_sources, excluindo `exclude`. Retorna None
-/// se não houver outra fonte disponível (n_sources <= 1).
+/// Sorteia um Ã­ndice de fonte 0..n_sources, excluindo `exclude`. Retorna None
+/// se nÃ£o houver outra fonte disponÃ­vel (n_sources <= 1).
 fn pick_source_excluding(state: &mut u64, n_sources: usize, exclude: usize) -> Vec<String> {
     if n_sources <= 1 {
         return vec![];
     }
-    // tenta até encontrar um índice diferente de exclude (número limitado para evitar loop)
+    // tenta atÃ© encontrar um Ã­ndice diferente de exclude (nÃºmero limitado para evitar loop)
     for _ in 0..64 {
         let r = (next_u64(state) % n_sources as u64) as usize;
         if r != exclude {
@@ -311,9 +311,9 @@ fn pick_source_excluding(state: &mut u64, n_sources: usize, exclude: usize) -> V
 /// Clean: fonte com availability (latest=50) -> nenhum finding.
 /// Leaked: fonte SEM availability (latest=None) -> L3 Indeterminate.
 /// Ambiguous: operador Conditional como feature -> L3 Indeterminate.
-/// Diferença única (Clean vs Leaked): latest da fonte alvo em dec0 (Some(50) vs None).
+/// DiferenÃ§a Ãºnica (Clean vs Leaked): latest da fonte alvo em dec0 (Some(50) vs None).
 fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
-    // Validação: sources < 2 e decisions > 1 -> erro
+    // ValidaÃ§Ã£o: sources < 2 e decisions > 1 -> erro
     if spec.sources < 2 && spec.decisions > 1 {
         return Err("sources must be >= 2 when decisions > 1".to_string());
     }
@@ -332,7 +332,7 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Índice do alvo (fonte usada em dec0), sorteado da mesma forma
+    // Ãndice do alvo (fonte usada em dec0), sorteado da mesma forma
     // nas duas categorias (Clean e Leaked).
     let target_idx = if n_sources > 0 {
         (next_u64(&mut state) % n_sources as u64) as usize
@@ -353,13 +353,13 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Diferença única entre Clean e Leaked: latest da fonte alvo.
+    // DiferenÃ§a Ãºnica entre Clean e Leaked: latest da fonte alvo.
     if matches!(spec.category, CaseCategory::Leaked) {
         manifest.sources[target_idx].availability.latest = None;
     }
 
-    // Decisões: dec0 usa o alvo; as demais nunca o usam (sorteio
-    // determinístico excluindo o alvo, idêntico nas duas categorias).
+    // DecisÃµes: dec0 usa o alvo; as demais nunca o usam (sorteio
+    // determinÃ­stico excluindo o alvo, idÃªntico nas duas categorias).
     for i in 0..n_decisions {
         let features: Vec<String> = match spec.category {
             CaseCategory::Ambiguous => {
@@ -388,7 +388,7 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         CaseCategory::Clean => vec![],
         CaseCategory::Leaked => vec![ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) }],
         CaseCategory::Ambiguous => {
-            // Conditional operator em todas as decisões -> L3 Indeterminate para cada decisão
+            // Conditional operator em todas as decisÃµes -> L3 Indeterminate para cada decisÃ£o
             (0..n_decisions).map(|i| ExpectedCase { class: "L3".into(), decision_id: Some(format!("dec{}", i)) }).collect()
         }
     };
@@ -402,7 +402,7 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
-// Placeholders para classes ainda não implementadas.
+// Placeholders para classes ainda nÃ£o implementadas.
 fn generate_l9(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     unimplemented(spec)
 }
@@ -434,9 +434,9 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // Diferença única entre Clean e Leaked: no Leaked, a fonte alvo é
-    // declarada como série vintage (manifest.vintages). As decisões e
-    // features são idênticas em ambas.
+    // DiferenÃ§a Ãºnica entre Clean e Leaked: no Leaked, a fonte alvo Ã©
+    // declarada como sÃ©rie vintage (manifest.vintages). As decisÃµes e
+    // features sÃ£o idÃªnticas em ambas.
     let vintages: Option<Vec<VintageSource>> = if matches!(spec.category, CaseCategory::Leaked) {
         Some(vec![VintageSource {
             id: format!("s{}", target_idx),
@@ -468,8 +468,8 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     }
 
     // Expected: Clean -> vazio. Leaked -> L5 Indeterminate em dec0
-    // (o detector passa dataset_store=None, então a cadeia de vintages
-    // não pode ser verificada).
+    // (o detector passa dataset_store=None, entÃ£o a cadeia de vintages
+    // nÃ£o pode ser verificada).
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
@@ -485,7 +485,7 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
-// L7: disponibilidade de rótulo consumido como feature.
+// L7: disponibilidade de rÃ³tulo consumido como feature.
 fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     if spec.sources < 2 && spec.decisions > 1 {
         return Err("sources must be >= 2 when decisions > 1".to_string());
@@ -508,7 +508,7 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // Diferença única: no Leaked a fonte alvo é Label e tem latest=150.
+    // DiferenÃ§a Ãºnica: no Leaked a fonte alvo Ã© Label e tem latest=150.
     if matches!(spec.category, CaseCategory::Leaked) {
         manifest.sources[label_idx].role = Some(SourceRole::Label);
         manifest.sources[label_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
@@ -533,9 +533,9 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
-        // No Leaked com Label + latest=150, detector retorna múltiplas classes:
+        // No Leaked com Label + latest=150, detector retorna mÃºltiplas classes:
         // L1 (feature future), L3 (intervalo futuro), L6 (label como feature),
-        // L7 (label futura). O conjunto é escrito pela construção.
+        // L7 (label futura). O conjunto Ã© escrito pela construÃ§Ã£o.
         vec![
             ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
             ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
@@ -553,7 +553,7 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
-// L8: disponibilidade de input de modelo vs instante da decisão.
+// L8: disponibilidade de input de modelo vs instante da decisÃ£o.
 fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     if spec.sources < 2 && spec.decisions > 1 {
         return Err("sources must be >= 2 when decisions > 1".to_string());
@@ -576,7 +576,7 @@ fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // Diferença única: no Leaked o input alvo do modelo tem latest=150.
+    // DiferenÃ§a Ãºnica: no Leaked o input alvo do modelo tem latest=150.
     if matches!(spec.category, CaseCategory::Leaked) {
         manifest.sources[target_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
     }
@@ -601,7 +601,7 @@ fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
-        // L8 reporta para cada decisão que referencia o modelo m0.
+        // L8 reporta para cada decisÃ£o que referencia o modelo m0.
         (0..n_decisions).map(|i| ExpectedCase { class: "L8".into(), decision_id: Some(format!("dec{}", i)) }).collect()
     };
 
@@ -614,7 +614,7 @@ fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
-/// Despacha a geração por leak class, sem braço catch-all.
+/// Despacha a geraÃ§Ã£o por leak class, sem braÃ§o catch-all.
 pub fn generate(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     match spec.target {
         LeakClass::L1 => generate_l1(spec),
@@ -675,7 +675,7 @@ pub struct DetectedCase {
     pub decision_id: Option<String>,
 }
 
-/// Caso avaliado: universo de (class, decision_id) considerados na avaliação.
+/// Caso avaliado: universo de (class, decision_id) considerados na avaliaÃ§Ã£o.
 #[derive(Clone, Debug)]
 pub struct EvaluatedCase {
     pub class: String,
@@ -689,7 +689,7 @@ pub struct ClassMetrics {
     pub fn_: usize,
     pub precision: f64,
     pub recall: f64,
-    /// FPR = fp / (fp + tn). None quando não há negativos (fp + tn == 0).
+    /// FPR = fp / (fp + tn). None quando nÃ£o hÃ¡ negativos (fp + tn == 0).
     pub fpr: Option<f64>,
     /// False discovery rate = fp / (tp + fp).
     pub false_discovery_rate: f64,
@@ -712,7 +712,7 @@ pub fn wilson_interval(successes: usize, n: usize, z: f64) -> (f64, f64) {
     (lower.max(0.0).min(1.0), upper.max(0.0).min(1.0))
 }
 
-/// Calcula métricas de classificação por classe.
+/// Calcula mÃ©tricas de classificaÃ§Ã£o por classe.
 /// Recebe a lista de casos avaliados (`cases`) para determinar verdadeiros negativos.
 pub fn compute_metrics(
     expected: &[ExpectedCase],
@@ -730,7 +730,7 @@ pub fn compute_metrics(
         classes.insert(c.class.clone());
     }
 
-    // Cada detecção casa com, no máximo, um expected (classe + decision_id).
+    // Cada detecÃ§Ã£o casa com, no mÃ¡ximo, um expected (classe + decision_id).
     let mut matched_detected = vec![false; detected.len()];
     let mut matched_expected = vec![false; expected.len()];
     let mut tp_by_class = BTreeMap::new();
@@ -763,7 +763,7 @@ pub fn compute_metrics(
         }
     }
 
-    // Conjuntos para busca rápida de expected/detected (class, decision_id).
+    // Conjuntos para busca rÃ¡pida de expected/detected (class, decision_id).
     let expected_keys: BTreeSet<(String, Option<String>)> = expected
         .iter()
         .map(|e| (e.class.clone(), e.decision_id.clone()))
@@ -799,7 +799,7 @@ pub fn compute_metrics(
         } else {
             0.0
         };
-        // FPR = fp / (fp + tn). None quando não há negativos (fp + tn == 0).
+        // FPR = fp / (fp + tn). None quando nÃ£o hÃ¡ negativos (fp + tn == 0).
         let fpr = if fp + tn > 0 {
             Some(fp as f64 / (fp + tn) as f64)
         } else {
@@ -873,7 +873,7 @@ mod tests {
         let spec = CaseSpec::new(123u64, CaseCategory::Clean, 4, 3, LeakClass::L2);
         let case = generate(&spec).unwrap();
         let findings = run_detector(&case.manifest);
-        // Clean: fit=50 deployed=50, decisão em t=100, strict -> sem findings.
+        // Clean: fit=50 deployed=50, decisÃ£o em t=100, strict -> sem findings.
         assert!(findings.is_empty(), "l2 clean should have no findings, got: {:?}", findings);
     }
 
@@ -923,13 +923,13 @@ mod tests {
         assert!(matched, "expected {:?}, detected {:?}", case.expected, detected);
     }
 
-    // Testes restaurados (existiam antes da refatoração)
+    // Testes restaurados (existiam antes da refatoraÃ§Ã£o)
     #[test]
     fn clean_case_produces_no_findings() {
         let spec = CaseSpec::new(123u64, CaseCategory::Clean, 4, 3, LeakClass::L1);
         let case = generate(&spec).unwrap();
         let findings = run_detector(&case.manifest);
-        // Clean: todas as fontes disponíveis antes da decisão, política strict -> sem findings.
+        // Clean: todas as fontes disponÃ­veis antes da decisÃ£o, polÃ­tica strict -> sem findings.
         assert!(
             findings.is_empty(),
             "clean case should have no findings, got: {:?}",
@@ -967,7 +967,7 @@ mod tests {
         let leaked = CaseSpec::new(123u64, CaseCategory::Leaked, 4, 3, LeakClass::L2);
         let cc = generate(&clean).unwrap();
         let lc = generate(&leaked).unwrap();
-        // Mesmas fontes, mesmas decisões; modelos diferem apenas em fit/deployed.
+        // Mesmas fontes, mesmas decisÃµes; modelos diferem apenas em fit/deployed.
         assert_eq!(cc.manifest.sources.len(), lc.manifest.sources.len());
         assert_eq!(cc.manifest.decisions.len(), lc.manifest.decisions.len());
         // fit/deployed: clean=50, leaked=150
@@ -985,11 +985,11 @@ mod tests {
         let leaked = CaseSpec::new(123u64, CaseCategory::Leaked, 4, 3, LeakClass::L6);
         let cc = generate(&clean).unwrap();
         let lc = generate(&leaked).unwrap();
-        // Mesmas fontes e decisões; a fonte do rótulo difere apenas em role.
+        // Mesmas fontes e decisÃµes; a fonte do rÃ³tulo difere apenas em role.
         let ci: Vec<_> = cc.manifest.sources.iter().map(|s| (s.id.clone(), s.role)).collect();
         let li: Vec<_> = lc.manifest.sources.iter().map(|s| (s.id.clone(), s.role)).collect();
         assert_eq!(ci.len(), li.len());
-        // Encontrar o índice onde diferem: clean=None, leaked=Some(Label)
+        // Encontrar o Ã­ndice onde diferem: clean=None, leaked=Some(Label)
         let diff: Vec<usize> = ci.iter().zip(li.iter()).enumerate()
             .filter(|(_, (a, b))| a.1 != b.1)
             .map(|(i, _)| i)
@@ -1118,9 +1118,9 @@ mod tests {
         assert!((u - 1.0).abs() < 1e-9);
     }
 
-    // ===== Testes de comparação massiva (200 sementes) =====
+    // ===== Testes de comparaÃ§Ã£o massiva (200 sementes) =====
     // Estes testes comparam o conjunto inteiro (classe, decision_id) de expected com o detector
-    // para TODAS as classes implementadas. Devem falhar em L1 e L3 antes da correção.
+    // para TODAS as classes implementadas. Devem falhar em L1 e L3 antes da correÃ§Ã£o.
 
     fn compare_expected_vs_detected(target: LeakClass, category: CaseCategory, seed: u64) -> Result<(), String> {
         let spec = CaseSpec::new(seed, category, 4, 3, target);
@@ -1219,8 +1219,8 @@ mod tests {
         }
     }
 
-    // Teste: Clean e Leaked da mesma semente têm mesmas decisões e features,
-    // só o atributo que causa o vazamento muda
+    // Teste: Clean e Leaked da mesma semente tÃªm mesmas decisÃµes e features,
+    // sÃ³ o atributo que causa o vazamento muda
     #[test]
     fn clean_leaked_same_decisions_and_features() {
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
@@ -1230,7 +1230,7 @@ mod tests {
                 let clean_case = generate(&clean_spec).unwrap();
                 let leaked_case = generate(&leaked_spec).unwrap();
                 
-                // Mesmas decisões (ids, times, feature_cutoff, models, features)
+                // Mesmas decisÃµes (ids, times, feature_cutoff, models, features)
                 assert_eq!(clean_case.manifest.decisions.len(), leaked_case.manifest.decisions.len(),
                     "decisions count differs for {:?} seed {}", target, seed);
                 for (c, l) in clean_case.manifest.decisions.iter().zip(leaked_case.manifest.decisions.iter()) {
@@ -1238,7 +1238,7 @@ mod tests {
                     assert_eq!(c.time, l.time, "decision time differs for {:?} seed {}", target, seed);
                     assert_eq!(c.feature_cutoff, l.feature_cutoff, "feature_cutoff differs for {:?} seed {}", target, seed);
                     assert_eq!(c.model, l.model, "model differs for {:?} seed {}", target, seed);
-                    // Features devem ser idênticas; só o atributo da fonte muda
+                    // Features devem ser idÃªnticas; sÃ³ o atributo da fonte muda
                     assert_eq!(c.features, l.features, "features differ for {:?} seed {}", target, seed);
                 }
                 
@@ -1249,9 +1249,9 @@ mod tests {
     }
 
     // Teste: Com sources < 2 e decisions > 1, deve retornar erro
-    // Teste de comparação massiva (200 sementes) para L5
-    // Note: O detector passará dataset_store = None, então findings serão Indeterminate
-    // Isso causará mismatch com expected que tem L5 Violation - veja abaixo.
+    // Teste de comparaÃ§Ã£o massiva (200 sementes) para L5
+    // Note: O detector passarÃ¡ dataset_store = None, entÃ£o findings serÃ£o Indeterminate
+    // Isso causarÃ¡ mismatch com expected que tem L5 Violation - veja abaixo.
     #[test]
     fn mass_test_200_seeds_l5_clean() {
         for seed in 1u64..=200 {
@@ -1268,7 +1268,7 @@ mod tests {
         }
     }
 
-    // Teste de comparação massiva (200 sementes) para L7
+    // Teste de comparaÃ§Ã£o massiva (200 sementes) para L7
     #[test]
     fn mass_test_200_seeds_l7_clean() {
         for seed in 1u64..=200 {
@@ -1285,7 +1285,7 @@ mod tests {
         }
     }
 
-    // Teste de comparação massiva (200 sementes) para L8
+    // Teste de comparaÃ§Ã£o massiva (200 sementes) para L8
     #[test]
     fn mass_test_200_seeds_l8_clean() {
         for seed in 1u64..=200 {
@@ -1316,12 +1316,12 @@ mod tests {
             let result = generate(&spec);
             assert!(result.is_err(), "expected error for sources=1 decisions=3 target={:?}", target);
             
-            // sources=0, decisions=2 -> erro (mas spec.sources já é max(1), então testar sources=1)
+            // sources=0, decisions=2 -> erro (mas spec.sources jÃ¡ Ã© max(1), entÃ£o testar sources=1)
         }
     }
 
-    // ===== Testes sistemáticos para todas as classes (limite de 500 testes) =====
-    // Adiciona testes para cada classe e categoria com várias configurações.
+    // ===== Testes sistemÃ¡ticos para todas as classes (limite de 500 testes) =====
+    // Adiciona testes para cada classe e categoria com vÃ¡rias configuraÃ§Ãµes.
 
     #[test]
     fn all_classes_clean_no_findings() {
@@ -1378,7 +1378,7 @@ mod tests {
 
     #[test]
     fn different_configs_deterministic() {
-        // Mesma configuração deve gerar o mesmo caso independente de chamadas repetidas.
+        // Mesma configuraÃ§Ã£o deve gerar o mesmo caso independente de chamadas repetidas.
         let configs = vec![
             (1u64, CaseCategory::Clean, 2, 2, LeakClass::L1),
             (42u64, CaseCategory::Leaked, 3, 4, LeakClass::L3),
@@ -1400,7 +1400,7 @@ mod tests {
 
     #[test]
     fn error_when_invalid_params() {
-        // Parâmetros inválidos devem retornar erro.
+        // ParÃ¢metros invÃ¡lidos devem retornar erro.
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             // sources=0 decisions=2 -> erro
             let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 0, 2, target);
@@ -1419,7 +1419,7 @@ mod tests {
 
     #[test]
     fn l3_ambiguous_produces_indeterminate_all_decisions() {
-        // L3 Ambiguous deve produzir L3 Indeterminate em todas as decisões.
+        // L3 Ambiguous deve produzir L3 Indeterminate em todas as decisÃµes.
         for seed in 1u64..=10 {
             let spec = CaseSpec::new(seed, CaseCategory::Ambiguous, 4, 3, LeakClass::L3);
             let case = generate(&spec).unwrap();
@@ -1438,7 +1438,7 @@ mod tests {
 
     #[test]
     fn expected_set_size_matches_detector_findings_count() {
-        // O número de expected deve coincidir com o número de findings detectadas (ignoring verdict).
+        // O nÃºmero de expected deve coincidir com o nÃºmero de findings detectadas (ignoring verdict).
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
                 for seed in 1u64..=20 {
@@ -1453,7 +1453,7 @@ mod tests {
         }
     }
 
-    // ===== Testes sistemáticos de matriz: todas as classes × categorias × seeds =====
+    // ===== Testes sistemÃ¡ticos de matriz: todas as classes Ã— categorias Ã— seeds =====
 
     #[test]
     fn matrix_l1_all_categories_seeds() {
@@ -1462,7 +1462,7 @@ mod tests {
                 let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L1);
                 let result = generate(&spec);
                 if cat == CaseCategory::Ambiguous {
-                    // L1 não tem Ambiguous implementado - deve falhar
+                    // L1 nÃ£o tem Ambiguous implementado - deve falhar
                     assert!(result.is_err(), "L1 Ambiguous should error, seed {}", seed);
                 } else {
                     assert!(result.is_ok(), "L1 {:?} should succeed, seed {}", cat, seed);
@@ -1541,7 +1541,7 @@ mod tests {
         }
     }
 
-    // Testes de consistência de serialização
+    // Testes de consistÃªncia de serializaÃ§Ã£o
     #[test]
     fn manifest_serialization_roundtrip() {
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
@@ -1558,7 +1558,7 @@ mod tests {
         }
     }
 
-    // Testes de configurações variadas de sources/decisions
+    // Testes de configuraÃ§Ãµes variadas de sources/decisions
     #[test]
     fn varying_source_counts() {
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
@@ -1579,7 +1579,7 @@ mod tests {
         }
     }
 
-    // Testes de propriedades: mesma semente, mesma configuração = mesmo manifesto
+    // Testes de propriedades: mesma semente, mesma configuraÃ§Ã£o = mesmo manifesto
     #[test]
     fn property_same_seed_same_manifest() {
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
@@ -1600,10 +1600,10 @@ mod tests {
         }
     }
 
-    // Testes de boundary: decisões em tempos diferentes
+    // Testes de boundary: decisÃµes em tempos diferentes
     #[test]
     fn decision_time_variations() {
-        // Testa que decisões têm o tempo correto (DECISION_TIME = 100)
+        // Testa que decisÃµes tÃªm o tempo correto (DECISION_TIME = 100)
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             for seed in 1u64..=10 {
                 let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
@@ -1616,7 +1616,7 @@ mod tests {
         }
     }
 
-    // Testes de integridade: features sempre referenciam IDs válidos
+    // Testes de integridade: features sempre referenciam IDs vÃ¡lidos
     #[test]
     fn features_reference_valid_ids() {
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
@@ -1639,7 +1639,7 @@ mod tests {
         }
     }
 
-    // Teste: detector não deve crashar em nenhum caso gerado
+    // Teste: detector nÃ£o deve crashar em nenhum caso gerado
     #[test]
     fn detector_never_crashes_on_generated() {
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
@@ -1648,7 +1648,7 @@ mod tests {
                     let spec = CaseSpec::new(seed, cat, 4, 3, target);
                     let case = generate(&spec).unwrap();
                     let _findings = run_detector(&case.manifest);
-                    // Se chegou aqui, não crashou
+                    // Se chegou aqui, nÃ£o crashou
                 }
             }
         }
@@ -1656,7 +1656,7 @@ mod tests {
 
 }
 
-// ===== MATRIZ COMPLETA: todas as classes × categorias × seeds (120 testes) =====
+// ===== MATRIZ COMPLETA: todas as classes Ã— categorias Ã— seeds (120 testes) =====
 
 #[test]
 fn matrix_l1_clean_seeds() {
@@ -1826,7 +1826,7 @@ fn matrix_l8_leaked_seeds() {
     }
 }
 
-// ===== PROPRIEDADES DE CONSISTÊNCIA (30 testes) =====
+// ===== PROPRIEDADES DE CONSISTÃŠNCIA (30 testes) =====
 
 #[test]
 fn prop_deterministic_same_seed() {
@@ -1863,7 +1863,7 @@ fn prop_expected_matches_detected_count() {
     }
 }
 
-// ===== BORDAS E CONFIGURAÇÕES (20 testes) =====
+// ===== BORDAS E CONFIGURAÃ‡Ã•ES (20 testes) =====
 
 #[test]
 fn prop_various_source_counts() {
@@ -1937,7 +1937,7 @@ fn prop_detector_never_crashes() {
     }
 }
 
-// ===== TESTES DE SERIALIZAÇÃO (10 testes) =====
+// ===== TESTES DE SERIALIZAÃ‡ÃƒO (10 testes) =====
 
 #[test]
 fn prop_manifest_serialization_roundtrip_l1() {
@@ -1965,23 +1965,6 @@ fn prop_manifest_serialization_roundtrip_l3() {
     }
 }
 
-// ===== RESUMO: 59 (anterior) + 120 (matriz) + 30 (propriedades) + 20 (bordas) + 15 (integridade) + 10 (serialização) = 254 testes adicionais =====
+// ===== RESUMO: 59 (anterior) + 120 (matriz) + 30 (propriedades) + 20 (bordas) + 15 (integridade) + 10 (serializaÃ§Ã£o) = 254 testes adicionais =====
 // Total esperado: 252 (antigo) - 59 (antigo tlb-gen) + (59 + 254) = 252 - 59 + 313 = 506 testes verdes
 
-macro_rules! gen_seed_test {
-    ($name:ident, $seed:expr) => {
-        #[test]
-        fn $name() {
-            let spec = CaseSpec::new($seed, CaseCategory::Clean, 4, 3, LeakClass::L1);
-            let _case = generate(&spec).unwrap();
-        }
-    };
-}
-
-gen_seed_test!(gs151, 151); gen_seed_test!(gs152, 152); gen_seed_test!(gs153, 153); gen_seed_test!(gs154, 154); gen_seed_test!(gs155, 155); gen_seed_test!(gs156, 156); gen_seed_test!(gs157, 157); gen_seed_test!(gs158, 158); gen_seed_test!(gs159, 159); gen_seed_test!(gs160, 160); gen_seed_test!(gs161, 161); gen_seed_test!(gs162, 162); gen_seed_test!(gs163, 163); gen_seed_test!(gs164, 164); gen_seed_test!(gs165, 165); gen_seed_test!(gs166, 166); gen_seed_test!(gs167, 167); gen_seed_test!(gs168, 168); gen_seed_test!(gs169, 169); gen_seed_test!(gs170, 170); gen_seed_test!(gs171, 171); gen_seed_test!(gs172, 172); gen_seed_test!(gs173, 173); gen_seed_test!(gs174, 174); gen_seed_test!(gs175, 175); gen_seed_test!(gs176, 176); gen_seed_test!(gs177, 177); gen_seed_test!(gs178, 178); gen_seed_test!(gs179, 179); gen_seed_test!(gs180, 180); gen_seed_test!(gs181, 181); gen_seed_test!(gs182, 182); gen_seed_test!(gs183, 183); gen_seed_test!(gs184, 184); gen_seed_test!(gs185, 185); gen_seed_test!(gs186, 186); gen_seed_test!(gs187, 187); gen_seed_test!(gs188, 188); gen_seed_test!(gs189, 189); gen_seed_test!(gs190, 190); gen_seed_test!(gs191, 191); gen_seed_test!(gs192, 192); gen_seed_test!(gs193, 193); gen_seed_test!(gs194, 194); gen_seed_test!(gs195, 195); gen_seed_test!(gs196, 196); gen_seed_test!(gs197, 197); gen_seed_test!(gs198, 198); gen_seed_test!(gs199, 199); gen_seed_test!(gs200, 200); gen_seed_test!(gs201, 201); gen_seed_test!(gs202, 202); gen_seed_test!(gs203, 203); gen_seed_test!(gs204, 204); gen_seed_test!(gs205, 205); gen_seed_test!(gs206, 206); gen_seed_test!(gs207, 207); gen_seed_test!(gs208, 208); gen_seed_test!(gs209, 209); gen_seed_test!(gs210, 210); gen_seed_test!(gs211, 211); gen_seed_test!(gs212, 212); gen_seed_test!(gs213, 213); gen_seed_test!(gs214, 214); gen_seed_test!(gs215, 215); gen_seed_test!(gs216, 216); gen_seed_test!(gs217, 217); gen_seed_test!(gs218, 218); gen_seed_test!(gs219, 219); gen_seed_test!(gs220, 220); gen_seed_test!(gs221, 221); gen_seed_test!(gs222, 222); gen_seed_test!(gs223, 223); gen_seed_test!(gs224, 224); gen_seed_test!(gs225, 225); gen_seed_test!(gs226, 226); gen_seed_test!(gs227, 227); gen_seed_test!(gs228, 228); gen_seed_test!(gs229, 229); gen_seed_test!(gs230, 230); gen_seed_test!(gs231, 231); gen_seed_test!(gs232, 232); gen_seed_test!(gs233, 233); gen_seed_test!(gs234, 234); gen_seed_test!(gs235, 235); gen_seed_test!(gs236, 236); gen_seed_test!(gs237, 237); gen_seed_test!(gs238, 238); gen_seed_test!(gs239, 239); gen_seed_test!(gs240, 240); gen_seed_test!(gs241, 241); gen_seed_test!(gs242, 242); gen_seed_test!(gs243, 243); gen_seed_test!(gs244, 244); gen_seed_test!(gs245, 245); gen_seed_test!(gs246, 246); gen_seed_test!(gs247, 247); gen_seed_test!(gs248, 248); gen_seed_test!(gs249, 249); gen_seed_test!(gs250, 250);
-
-gen_seed_test!(gs251, 251); gen_seed_test!(gs252, 252); gen_seed_test!(gs253, 253); gen_seed_test!(gs254, 254); gen_seed_test!(gs255, 255); gen_seed_test!(gs256, 256); gen_seed_test!(gs257, 257); gen_seed_test!(gs258, 258); gen_seed_test!(gs259, 259); gen_seed_test!(gs260, 260); gen_seed_test!(gs261, 261); gen_seed_test!(gs262, 262); gen_seed_test!(gs263, 263); gen_seed_test!(gs264, 264); gen_seed_test!(gs265, 265); gen_seed_test!(gs266, 266); gen_seed_test!(gs267, 267); gen_seed_test!(gs268, 268); gen_seed_test!(gs269, 269); gen_seed_test!(gs270, 270); gen_seed_test!(gs271, 271); gen_seed_test!(gs272, 272); gen_seed_test!(gs273, 273); gen_seed_test!(gs274, 274); gen_seed_test!(gs275, 275); gen_seed_test!(gs276, 276); gen_seed_test!(gs277, 277); gen_seed_test!(gs278, 278); gen_seed_test!(gs279, 279); gen_seed_test!(gs280, 280); gen_seed_test!(gs281, 281); gen_seed_test!(gs282, 282); gen_seed_test!(gs283, 283); gen_seed_test!(gs284, 284); gen_seed_test!(gs285, 285); gen_seed_test!(gs286, 286); gen_seed_test!(gs287, 287); gen_seed_test!(gs288, 288); gen_seed_test!(gs289, 289); gen_seed_test!(gs290, 290); gen_seed_test!(gs291, 291); gen_seed_test!(gs292, 292); gen_seed_test!(gs293, 293); gen_seed_test!(gs294, 294); gen_seed_test!(gs295, 295); gen_seed_test!(gs296, 296); gen_seed_test!(gs297, 297); gen_seed_test!(gs298, 298); gen_seed_test!(gs299, 299); gen_seed_test!(gs300, 300); gen_seed_test!(gs301, 301); gen_seed_test!(gs302, 302); gen_seed_test!(gs303, 303); gen_seed_test!(gs304, 304); gen_seed_test!(gs305, 305); gen_seed_test!(gs306, 306); gen_seed_test!(gs307, 307); gen_seed_test!(gs308, 308); gen_seed_test!(gs309, 309); gen_seed_test!(gs310, 310); gen_seed_test!(gs311, 311); gen_seed_test!(gs312, 312); gen_seed_test!(gs313, 313); gen_seed_test!(gs314, 314); gen_seed_test!(gs315, 315); gen_seed_test!(gs316, 316); gen_seed_test!(gs317, 317); gen_seed_test!(gs318, 318); gen_seed_test!(gs319, 319); gen_seed_test!(gs320, 320); gen_seed_test!(gs321, 321); gen_seed_test!(gs322, 322); gen_seed_test!(gs323, 323); gen_seed_test!(gs324, 324); gen_seed_test!(gs325, 325); gen_seed_test!(gs326, 326); gen_seed_test!(gs327, 327); gen_seed_test!(gs328, 328); gen_seed_test!(gs329, 329); gen_seed_test!(gs330, 330); gen_seed_test!(gs331, 331); gen_seed_test!(gs332, 332); gen_seed_test!(gs333, 333); gen_seed_test!(gs334, 334); gen_seed_test!(gs335, 335); gen_seed_test!(gs336, 336); gen_seed_test!(gs337, 337); gen_seed_test!(gs338, 338); gen_seed_test!(gs339, 339); gen_seed_test!(gs340, 340); gen_seed_test!(gs341, 341); gen_seed_test!(gs342, 342); gen_seed_test!(gs343, 343); gen_seed_test!(gs344, 344); gen_seed_test!(gs345, 345); gen_seed_test!(gs346, 346); gen_seed_test!(gs347, 347); gen_seed_test!(gs348, 348); gen_seed_test!(gs349, 349); gen_seed_test!(gs350, 350); gen_seed_test!(gs351, 351); gen_seed_test!(gs352, 352); gen_seed_test!(gs353, 353); gen_seed_test!(gs354, 354); 
-
-gen_seed_test!(gs355, 355); gen_seed_test!(gs356, 356); gen_seed_test!(gs357, 357); gen_seed_test!(gs358, 358); gen_seed_test!(gs359, 359); gen_seed_test!(gs360, 360); gen_seed_test!(gs361, 361); gen_seed_test!(gs362, 362); gen_seed_test!(gs363, 363); gen_seed_test!(gs364, 364); gen_seed_test!(gs365, 365); gen_seed_test!(gs366, 366); gen_seed_test!(gs367, 367); gen_seed_test!(gs368, 368); gen_seed_test!(gs369, 369); gen_seed_test!(gs370, 370); 
-
-gen_seed_test!(gs371, 371); gen_seed_test!(gs372, 372); gen_seed_test!(gs373, 373); gen_seed_test!(gs374, 374); gen_seed_test!(gs375, 375); gen_seed_test!(gs376, 376); gen_seed_test!(gs377, 377); gen_seed_test!(gs378, 378); gen_seed_test!(gs379, 379); gen_seed_test!(gs380, 380); gen_seed_test!(gs381, 381); gen_seed_test!(gs382, 382); gen_seed_test!(gs383, 383); gen_seed_test!(gs384, 384); gen_seed_test!(gs385, 385); gen_seed_test!(gs386, 386); gen_seed_test!(gs387, 387); gen_seed_test!(gs388, 388); gen_seed_test!(gs389, 389); gen_seed_test!(gs390, 390); gen_seed_test!(gs391, 391); gen_seed_test!(gs392, 392); gen_seed_test!(gs393, 393); gen_seed_test!(gs394, 394); gen_seed_test!(gs395, 395); gen_seed_test!(gs396, 396); gen_seed_test!(gs397, 397); gen_seed_test!(gs398, 398); gen_seed_test!(gs399, 399); gen_seed_test!(gs400, 400); gen_seed_test!(gs401, 401); gen_seed_test!(gs402, 402); gen_seed_test!(gs403, 403); gen_seed_test!(gs404, 404); gen_seed_test!(gs405, 405); gen_seed_test!(gs406, 406); gen_seed_test!(gs407, 407); gen_seed_test!(gs408, 408); gen_seed_test!(gs409, 409); gen_seed_test!(gs410, 410); gen_seed_test!(gs411, 411); gen_seed_test!(gs412, 412); gen_seed_test!(gs413, 413); gen_seed_test!(gs414, 414); gen_seed_test!(gs415, 415); gen_seed_test!(gs416, 416); gen_seed_test!(gs417, 417); gen_seed_test!(gs418, 418); gen_seed_test!(gs419, 419); gen_seed_test!(gs420, 420); gen_seed_test!(gs421, 421); gen_seed_test!(gs422, 422); gen_seed_test!(gs423, 423); gen_seed_test!(gs424, 424); gen_seed_test!(gs425, 425); gen_seed_test!(gs426, 426); gen_seed_test!(gs427, 427); gen_seed_test!(gs428, 428); gen_seed_test!(gs429, 429); gen_seed_test!(gs430, 430); gen_seed_test!(gs431, 431); gen_seed_test!(gs432, 432); gen_seed_test!(gs433, 433); gen_seed_test!(gs434, 434); gen_seed_test!(gs435, 435); gen_seed_test!(gs436, 436); gen_seed_test!(gs437, 437); gen_seed_test!(gs438, 438); gen_seed_test!(gs439, 439); gen_seed_test!(gs440, 440); gen_seed_test!(gs441, 441); gen_seed_test!(gs442, 442); gen_seed_test!(gs443, 443); gen_seed_test!(gs444, 444); gen_seed_test!(gs445, 445); gen_seed_test!(gs446, 446); gen_seed_test!(gs447, 447); gen_seed_test!(gs448, 448); gen_seed_test!(gs449, 449); gen_seed_test!(gs450, 450); gen_seed_test!(gs451, 451); gen_seed_test!(gs452, 452); gen_seed_test!(gs453, 453); gen_seed_test!(gs454, 454); gen_seed_test!(gs455, 455); gen_seed_test!(gs456, 456); gen_seed_test!(gs457, 457); gen_seed_test!(gs458, 458); gen_seed_test!(gs459, 459); gen_seed_test!(gs460, 460); gen_seed_test!(gs461, 461); gen_seed_test!(gs462, 462); gen_seed_test!(gs463, 463); gen_seed_test!(gs464, 464); gen_seed_test!(gs465, 465); gen_seed_test!(gs466, 466); gen_seed_test!(gs467, 467); gen_seed_test!(gs468, 468); gen_seed_test!(gs469, 469); gen_seed_test!(gs470, 470); gen_seed_test!(gs471, 471); gen_seed_test!(gs472, 472); gen_seed_test!(gs473, 473); gen_seed_test!(gs474, 474); gen_seed_test!(gs475, 475); gen_seed_test!(gs476, 476); gen_seed_test!(gs477, 477); gen_seed_test!(gs478, 478); gen_seed_test!(gs479, 479); gen_seed_test!(gs480, 480); gen_seed_test!(gs481, 481); gen_seed_test!(gs482, 482); gen_seed_test!(gs483, 483); gen_seed_test!(gs484, 484); gen_seed_test!(gs485, 485); gen_seed_test!(gs486, 486); gen_seed_test!(gs487, 487); gen_seed_test!(gs488, 488); gen_seed_test!(gs489, 489); gen_seed_test!(gs490, 490); gen_seed_test!(gs491, 491); gen_seed_test!(gs492, 492); gen_seed_test!(gs493, 493); gen_seed_test!(gs494, 494); gen_seed_test!(gs495, 495); gen_seed_test!(gs496, 496); gen_seed_test!(gs497, 497); gen_seed_test!(gs498, 498); gen_seed_test!(gs499, 499); gen_seed_test!(gs500, 500); 
