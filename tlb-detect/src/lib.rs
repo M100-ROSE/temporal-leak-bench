@@ -2685,4 +2685,754 @@ mod tests {
         }
         assert_eq!(findings.len(), 200, "unexpected findings: {:?}", findings);
     }
+
+    // --- Expanded matrix / boundary tests ---
+
+    fn dec(id: &str, time: i128, features: Vec<&str>) -> DecisionDecl {
+        DecisionDecl {
+            id: id.into(),
+            time: Stamp::new(time),
+            feature_cutoff: Some(Stamp::new(time)),
+            features: features.into_iter().map(|s| s.to_string()).collect(),
+            model: None,
+        }
+    }
+
+    #[test]
+    fn l1_weak_policy_allows_latest_equal_decision_time() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(100))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["src1"])],
+            CmpPolicy::Weak,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "weak: latest==time is safe, got {:?}", findings);
+    }
+
+    #[test]
+    fn l1_strict_policy_rejects_latest_equal_decision_time() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(100))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["src1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L1"), "strict: latest==time must leak");
+    }
+
+    #[test]
+    fn l1_source_latest_one_before_strict_passes() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(99))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["src1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "latest=99 < 100 strict passes: {:?}", findings);
+    }
+
+    #[test]
+    fn l1_source_latest_one_after_leaks() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(101))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["src1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L1"));
+    }
+
+    #[test]
+    fn feature_cutoff_equal_hi_is_allowed() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(50)),
+                features: vec!["src1".into()],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "hi==cutoff passes: {:?}", findings);
+    }
+
+    #[test]
+    fn feature_cutoff_below_hi_leaks() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(49)),
+                features: vec!["src1".into()],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L1"), "hi>cutoff leaks: {:?}", findings);
+    }
+
+    #[test]
+    fn l2_fit_completion_after_decision_leaks() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(150),
+                deployed: Some(Stamp::new(160)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: None,
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L2"));
+    }
+
+    #[test]
+    fn l2_deployed_equal_fit_completion_is_allowed() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(40),
+                deployed: Some(Stamp::new(40)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: None,
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "deployed==fit_completion passes: {:?}", findings);
+    }
+
+    #[test]
+    fn l2_model_missing_masquerading_as_feature_is_indeterminate() {
+        let manifest = build_manifest(
+            vec![],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec![],
+                fit_completion: Stamp::new(40),
+                deployed: Some(Stamp::new(60)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: Some(Stamp::new(100)),
+                features: vec!["m1".into()],
+                model: None,
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class != "L2"), "model as feature should not be treated as model: {:?}", findings);
+    }
+
+    #[test]
+    fn l6_label_role_used_as_feature_leaks() {
+        let manifest = build_manifest(
+            vec![("target", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["target"])],
+            CmpPolicy::Strict,
+        );
+        let mut manifest = manifest;
+        manifest.sources[0].role = Some(tlb_manifest::SourceRole::Label);
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L6"));
+    }
+
+    #[test]
+    fn l6_source_without_role_used_as_feature_is_clean() {
+        let manifest = build_manifest(
+            vec![("feat", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["feat"])],
+            CmpPolicy::Strict,
+        );
+        // role stays None (source without label role) -> no L6 finding
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(!findings.iter().any(|f| f.class == "L6"), "no role means clean: {:?}", findings);
+    }
+
+    #[test]
+    fn empty_manifest_is_clean() {
+        let manifest = build_manifest(vec![], vec![], vec![], vec![], CmpPolicy::Strict);
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn decision_with_no_features_or_model_is_clean() {
+        let manifest = build_manifest(
+            vec![("src1", Some(0), Some(500))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec![])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "unused future source is not leakage: {:?}", findings);
+    }
+
+    #[test]
+    fn l1_multiple_sources_only_future_one_leaks() {
+        let manifest = build_manifest(
+            vec![("past", Some(0), Some(50)), ("future", Some(0), Some(500))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["past", "future"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L1"));
+    }
+
+    #[test]
+    fn l1_multiple_sources_all_past_is_clean() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(50)), ("b", Some(0), Some(60))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["a", "b"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn verify_model_input_neg_inf_lo_is_available() {
+        let mut intervals = HashMap::new();
+        intervals.insert(
+            "x".to_string(),
+            Interval::Closed {
+                lo: Ext::NegInf,
+                hi: Ext::Finite(Stamp::new(10)),
+            },
+        );
+        assert!(verify_model_input(&intervals, "x", 0));
+    }
+
+    #[test]
+    fn verify_model_input_pos_inf_lo_is_not_available() {
+        let mut intervals = HashMap::new();
+        intervals.insert(
+            "x".to_string(),
+            Interval::Closed {
+                lo: Ext::PosInf,
+                hi: Ext::PosInf,
+            },
+        );
+        assert!(!verify_model_input(&intervals, "x", 100));
+    }
+
+    #[test]
+    fn verify_decision_time_deployed_none_fails() {
+        assert!(!verify_decision_time(50, None, 100, CmpPolicy::Strict));
+    }
+
+    #[test]
+    fn verify_decision_time_deployed_after_decision_fails() {
+        assert!(!verify_decision_time(50, Some(150), 100, CmpPolicy::Strict));
+    }
+
+    #[test]
+    fn verify_decision_time_weak_equal_fit_passes() {
+        assert!(verify_decision_time(100, Some(100), 100, CmpPolicy::Weak));
+    }
+
+    #[test]
+    fn verify_decision_time_strict_equal_fit_fails() {
+        assert!(!verify_decision_time(100, Some(100), 100, CmpPolicy::Strict));
+    }
+
+    #[test]
+    fn verify_feature_availability_without_cutoff_delegates() {
+        let mut intervals = HashMap::new();
+        intervals.insert(
+            "x".to_string(),
+            Interval::Closed {
+                lo: Ext::Finite(Stamp::new(0)),
+                hi: Ext::Finite(Stamp::new(50)),
+            },
+        );
+        assert!(verify_feature_availability(&intervals, "x", 100, None, CmpPolicy::Strict));
+        assert!(!verify_feature_availability(&intervals, "x", 100, Some(40), CmpPolicy::Strict));
+    }
+
+    #[test]
+    fn l3_opaque_feature_is_indeterminate_not_violation() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(50))],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Opaque,
+                inputs: vec!["a".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![],
+            vec![dec("dec1", 100, vec!["op1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L3" && f.verdict == Verdict::Indeterminate));
+        assert!(!findings.iter().any(|f| f.verdict == Verdict::Violation));
+    }
+
+    #[test]
+    fn conditional_operator_feature_is_l3_indeterminate() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(50))],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Conditional,
+                inputs: vec!["a".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![],
+            vec![dec("dec1", 100, vec!["op1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L3"));
+    }
+
+    #[test]
+    fn window_operator_feature_is_l3_indeterminate() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(50))],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Window,
+                inputs: vec!["a".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![],
+            vec![dec("dec1", 100, vec!["op1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L3"));
+    }
+
+    #[test]
+    fn derive_operator_over_future_source_leaks_l1() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(500))],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Derive,
+                inputs: vec!["a".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![],
+            vec![dec("dec1", 100, vec!["op1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L1"));
+    }
+
+    #[test]
+    fn derive_over_past_source_is_clean() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(50))],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Derive,
+                inputs: vec!["a".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![],
+            vec![dec("dec1", 100, vec!["op1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty());
+    }
+
+    #[test]
+    fn l7_label_role_with_future_availability_leaks() {
+        let json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [ { "id": "target", "role": "label", "availability": { "earliest": 0, "latest": 150 } } ],
+            "operators": [],
+            "models": [],
+            "decisions": [ { "id": "dec1", "time": 100, "feature_cutoff": 100, "features": ["target"] } ]
+        }"#;
+        let manifest: PipelineManifest = from_str(json).unwrap();
+        let findings = StructuralDetector::detect_l7(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L7"));
+    }
+
+    #[test]
+    fn l7_label_role_with_past_availability_is_clean() {
+        let json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [ { "id": "target", "role": "label", "availability": { "earliest": 0, "latest": 50 } } ],
+            "operators": [],
+            "models": [],
+            "decisions": [ { "id": "dec1", "time": 100, "feature_cutoff": 100, "features": ["target"] } ]
+        }"#;
+        let manifest: PipelineManifest = from_str(json).unwrap();
+        let findings = StructuralDetector::detect_l7(&manifest, None);
+        assert!(findings.is_empty(), "past label availability is clean: {:?}", findings);
+    }
+
+    #[test]
+    fn l8_model_input_with_unknown_interval_is_indeterminate() {
+        let manifest = build_manifest(
+            vec![],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Opaque,
+                inputs: vec![],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["op1".into()],
+                fit_completion: Stamp::new(50),
+                deployed: Some(Stamp::new(60)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: None,
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l8(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L8" && f.verdict == Verdict::Indeterminate));
+    }
+
+    #[test]
+    fn l8_model_input_after_fit_completion_leaks() {
+        let manifest = build_manifest(
+            vec![("src1", Some(200), Some(300))],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["src1".into()],
+                fit_completion: Stamp::new(50),
+                deployed: Some(Stamp::new(60)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: None,
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::detect_l8(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L8"));
+    }
+
+    #[test]
+    fn l5_vintage_with_missing_dataset_never_safe() {
+        let manifest = manifest_with_vintage_feature();
+        let findings = StructuralDetector::detect_l5(&manifest, None);
+        assert!(findings.iter().any(|f| f.verdict == Verdict::Indeterminate));
+        assert!(!findings.iter().any(|f| f.verdict == Verdict::CertifiedSafe));
+    }
+
+    #[test]
+    fn l5_vintage_release_equal_deadline_is_clean() {
+        let manifest = manifest_with_vintage_feature();
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        chain.add(tlb_core::Vintage {
+            release_time: 100,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v1".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
+        assert!(findings.is_empty(), "release==deadline is safe: {:?}", findings);
+    }
+
+    #[test]
+    fn l5_vintage_release_before_deadline_is_clean() {
+        let manifest = manifest_with_vintage_feature();
+        let mut store = DatasetStore::new();
+        let mut chain = tlb_core::VintageChain::new();
+        chain.add(tlb_core::Vintage {
+            release_time: 50,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v1".into(),
+        });
+        store.add_chain("series".to_string(), chain);
+        let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
+        assert!(findings.is_empty(), "release before deadline is safe: {:?}", findings);
+    }
+
+    #[test]
+    fn run_checks_dedups_repeated_findings() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(500))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["a", "a"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        let mut seen = HashSet::new();
+        for f in &findings {
+            let key = (f.class.clone(), f.decision_id.clone());
+            assert!(seen.insert(key), "duplicate finding: {:?}", f);
+        }
+    }
+
+    #[test]
+    fn l1_findings_are_attributed_to_the_right_decision() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(500)), ("b", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![
+                dec("dec_ok", 100, vec!["b"]),
+                dec("dec_bad", 100, vec!["a"]),
+            ],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().all(|f| f.decision_id.as_deref() != Some("dec_ok")));
+        assert!(findings.iter().any(|f| f.class == "L1" && f.decision_id.as_deref() == Some("dec_bad")));
+    }
+
+    #[test]
+    fn source_with_none_availability_yields_indeterminate_not_crash() {
+        // Source with no earliest/latest -> unknown interval, must not crash
+        let manifest = build_manifest(
+            vec![("src1", None, None)],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["src1"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.verdict == Verdict::Indeterminate), "got {:?}", findings);
+    }
+
+    #[test]
+    fn model_with_multiple_inputs_one_future_leaks() {
+        // "future" starts at 200 > fit_completion=50 -> L2 violation
+        let manifest = build_manifest(
+            vec![("past", Some(0), Some(50)), ("future", Some(200), Some(300))],
+            vec![],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["past".into(), "future".into()],
+                fit_completion: Stamp::new(50),
+                deployed: Some(Stamp::new(80)),
+            }],
+            vec![DecisionDecl {
+                id: "dec1".into(),
+                time: Stamp::new(100),
+                feature_cutoff: None,
+                features: vec![],
+                model: Some("m1".into()),
+            }],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().any(|f| f.class == "L2"));
+    }
+
+    #[test]
+    fn many_decisions_produce_findings_for_each_leaked_one() {
+        let mut manifest = build_manifest(
+            vec![("src", Some(0), Some(500))],
+            vec![],
+            vec![],
+            vec![],
+            CmpPolicy::Strict,
+        );
+        for i in 0..50 {
+            manifest.decisions.push(dec(&format!("d{}", i), 100, vec!["src"]));
+        }
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert_eq!(findings.iter().filter(|f| f.class == "L1").count(), 50);
+    }
+
+    #[test]
+    fn l3_unresolved_feature_does_not_crash_with_many_operators() {
+        let mut ops = Vec::new();
+        for i in 0..50 {
+            ops.push(OperatorDecl {
+                id: format!("op{}", i),
+                kind: OperatorKind::Opaque,
+                inputs: vec![],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            });
+        }
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(50))],
+            ops,
+            vec![],
+            vec![dec("dec1", 100, vec!["op0", "op25", "op49"])],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.iter().all(|f| f.class == "L3"));
+    }
+
+    #[test]
+    fn clean_manifest_with_everything_in_past_has_no_findings() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(10)), ("b", Some(0), Some(20))],
+            vec![OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Derive,
+                inputs: vec!["a".into(), "b".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            }],
+            vec![ModelDecl {
+                id: "m1".into(),
+                inputs: vec!["a".into()],
+                fit_completion: Stamp::new(30),
+                deployed: Some(Stamp::new(40)),
+            }],
+            vec![
+                dec("dec1", 100, vec!["op1"]),
+                DecisionDecl {
+                    id: "dec2".into(),
+                    time: Stamp::new(100),
+                    feature_cutoff: None,
+                    features: vec![],
+                    model: Some("m1".into()),
+                },
+            ],
+            CmpPolicy::Strict,
+        );
+        let findings = StructuralDetector::run_checks(&manifest, None);
+        assert!(findings.is_empty(), "fully past manifest is clean: {:?}", findings);
+    }
+
+    #[test]
+    fn run_checks_is_deterministic_for_identical_manifest() {
+        let manifest = build_manifest(
+            vec![("a", Some(0), Some(500)), ("b", Some(0), Some(50))],
+            vec![],
+            vec![],
+            vec![dec("dec1", 100, vec!["a", "b"])],
+            CmpPolicy::Strict,
+        );
+        let first = StructuralDetector::run_checks(&manifest, None);
+        let second = StructuralDetector::run_checks(&manifest, None);
+        assert_eq!(first, second);
+    }
+
+    #[test]
+    fn all_feature_checks_with_weak_policy_boundary_sweep() {
+        for (latest, expected_leak) in [(99, false), (100, false), (101, true)] {
+            let manifest = build_manifest(
+                vec![("s", Some(0), Some(latest))],
+                vec![],
+                vec![],
+                vec![dec("dec1", 100, vec!["s"])],
+                CmpPolicy::Weak,
+            );
+            let findings = StructuralDetector::run_checks(&manifest, None);
+            assert_eq!(
+                findings.iter().any(|f| f.class == "L1"),
+                expected_leak,
+                "weak latest={}",
+                latest
+            );
+        }
+    }
+
+    #[test]
+    fn all_feature_checks_with_strict_policy_boundary_sweep() {
+        for (latest, expected_leak) in [(99, false), (100, true), (101, true)] {
+            let manifest = build_manifest(
+                vec![("s", Some(0), Some(latest))],
+                vec![],
+                vec![],
+                vec![dec("dec1", 100, vec!["s"])],
+                CmpPolicy::Strict,
+            );
+            let findings = StructuralDetector::run_checks(&manifest, None);
+            assert_eq!(
+                findings.iter().any(|f| f.class == "L1"),
+                expected_leak,
+                "strict latest={}",
+                latest
+            );
+        }
+    }
 }

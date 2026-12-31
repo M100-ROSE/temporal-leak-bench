@@ -429,4 +429,109 @@ mod tests {
         assert!(back.label_availability.is_some());
         assert!(back.protocol_log.unwrap().include_vintage_resolution);
     }
+
+    #[test]
+    fn vintages_empty_is_none() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": []
+        }"#;
+        let manifest: PipelineManifest = serde_json::from_str(manifest_json).unwrap();
+        assert!(manifest.vintages.is_none());
+    }
+
+    #[test]
+    fn vintages_single_roundtrip() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": [],
+            "vintages": [ { "id": "v1", "path": "p" } ]
+        }"#;
+        let manifest: PipelineManifest = serde_json::from_str(manifest_json).unwrap();
+        let vintages = manifest.vintages.unwrap();
+        assert_eq!(vintages.len(), 1);
+        assert_eq!(vintages[0].id, "v1");
+        assert_eq!(vintages[0].path, "p");
+    }
+
+    #[test]
+    fn vintages_multiple_roundtrip() {
+        let manifest_json = r#"{
+            "schema_version": 1,
+            "task": { "preset": "historical_replay", "comparison": "strict" },
+            "sources": [],
+            "operators": [],
+            "models": [],
+            "decisions": [],
+            "vintages": [
+                { "id": "v1", "path": "p1", "release_field": "r1" },
+                { "id": "v2", "path": "p2", "release_field": "r2" }
+            ]
+        }"#;
+        let manifest: PipelineManifest = serde_json::from_str(manifest_json).unwrap();
+        assert_eq!(manifest.vintages.unwrap().len(), 2);
+    }
+
+    #[test]
+    fn operator_kind_variants_roundtrip() {
+        for kind in [
+            OperatorKind::Derive,
+            OperatorKind::Fit,
+            OperatorKind::Window,
+            OperatorKind::Conditional,
+            OperatorKind::Opaque,
+            OperatorKind::Transform,
+            OperatorKind::Stateful,
+        ] {
+            let json = serde_json::to_string(&kind).unwrap();
+            let back: OperatorKind = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, kind);
+        }
+    }
+
+    #[test]
+    fn preset_roundtrip() {
+        for preset in [Preset::HistoricalReplay, Preset::LiveProspective, Preset::RetrospectiveAnalysis, Preset::OnlineUpdate] {
+            let json = serde_json::to_string(&preset).unwrap();
+            assert_eq!(serde_json::from_str::<Preset>(&json).unwrap(), preset);
+        }
+    }
+
+    #[test]
+    fn cmp_policy_roundtrip() {
+        for policy in [CmpPolicy::Strict, CmpPolicy::Weak] {
+            let json = serde_json::to_string(&policy).unwrap();
+            assert_eq!(serde_json::from_str::<CmpPolicy>(&json).unwrap(), policy);
+        }
+    }
+
+    #[test]
+    fn source_role_label_roundtrip() {
+        let label: SourceRole = serde_json::from_str("\"label\"").unwrap();
+        assert_eq!(label, SourceRole::Label);
+    }
+
+    #[test]
+    fn source_without_role_is_none() {
+        let json = r#"{"schema_version": 1, "task": {"preset": "historical_replay", "comparison": "strict"}, "sources": [{"id":"s1","availability":{"earliest":0,"latest":50}}], "operators": [], "models": [], "decisions": []}"#;
+        let manifest: PipelineManifest = serde_json::from_str(json).unwrap();
+        assert!(manifest.sources[0].role.is_none());
+    }
+
+    #[test]
+    fn label_availability_roundtrip() {
+        let json = r#"{"schema_version": 1, "task": {"preset": "historical_replay", "comparison": "strict"}, "sources": [{"id":"s1","role":"label","availability":{"earliest":0,"latest":50}}], "operators": [], "models": [], "decisions": []}"#;
+        let manifest: PipelineManifest = serde_json::from_str(json).unwrap();
+        assert_eq!(manifest.sources[0].role, Some(SourceRole::Label));
+        assert_eq!(manifest.sources[0].availability.earliest, Some(Stamp::new(0)));
+        assert_eq!(manifest.sources[0].availability.latest, Some(Stamp::new(50)));
+    }
 }

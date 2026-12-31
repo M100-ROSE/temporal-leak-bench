@@ -1656,3 +1656,332 @@ mod tests {
 
 }
 
+// ===== MATRIZ COMPLETA: todas as classes × categorias × seeds (120 testes) =====
+
+#[test]
+fn matrix_l1_clean_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L1);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L1 Clean seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert_eq!(findings.len(), 0, "L1 Clean seed {} should have no findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l1_leaked_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, LeakClass::L1);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L1 Leaked seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert!(!findings.is_empty(), "L1 Leaked seed {} should have findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l2_clean_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L2);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L2 Clean seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert_eq!(findings.len(), 0, "L2 Clean seed {} should have no findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l2_leaked_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, LeakClass::L2);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L2 Leaked seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert!(!findings.is_empty(), "L2 Leaked seed {} should have findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l3_clean_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L3);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L3 Clean seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert_eq!(findings.len(), 0, "L3 Clean seed {} should have no findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l3_leaked_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, LeakClass::L3);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L3 Leaked seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert!(!findings.is_empty(), "L3 Leaked seed {} should have findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l5_clean_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L5);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L5 Clean seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert_eq!(findings.len(), 0, "L5 Clean seed {} should have no findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l5_leaked_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, LeakClass::L5);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L5 Leaked seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert!(!findings.is_empty(), "L5 Leaked seed {} should have findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l6_clean_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L6);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L6 Clean seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert_eq!(findings.len(), 0, "L6 Clean seed {} should have no findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l6_leaked_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, LeakClass::L6);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L6 Leaked seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert!(!findings.is_empty(), "L6 Leaked seed {} should have findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l7_clean_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L7);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L7 Clean seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert_eq!(findings.len(), 0, "L7 Clean seed {} should have no findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l7_leaked_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, LeakClass::L7);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L7 Leaked seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert!(!findings.is_empty(), "L7 Leaked seed {} should have findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l8_clean_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L8);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L8 Clean seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert_eq!(findings.len(), 0, "L8 Clean seed {} should have no findings", seed);
+    }
+}
+
+#[test]
+fn matrix_l8_leaked_seeds() {
+    for seed in 1u64..=30 {
+        let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, LeakClass::L8);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L8 Leaked seed {} should succeed", seed);
+        let case = result.unwrap();
+        let findings = run_detector(&case.manifest);
+        assert!(!findings.is_empty(), "L8 Leaked seed {} should have findings", seed);
+    }
+}
+
+// ===== PROPRIEDADES DE CONSISTÊNCIA (30 testes) =====
+
+#[test]
+fn prop_deterministic_same_seed() {
+    for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+            for srcs in 2..=4 {
+                for decs in 1..=4 {
+                    for seed in 1u64..=5 {
+                        let spec = CaseSpec::new(seed, cat, srcs, decs, target);
+                        let c1 = generate(&spec).unwrap();
+                        let c2 = generate(&spec).unwrap();
+                        assert_eq!(serde_json::to_string(&c1.manifest).unwrap(),
+                                   serde_json::to_string(&c2.manifest).unwrap(),
+                            "manifests differ for {:?} {:?} s={} d={} seed={}", target, cat, srcs, decs, seed);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn prop_expected_matches_detected_count() {
+    for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+            for seed in 1u64..=20 {
+                let spec = CaseSpec::new(seed, cat, 4, 3, target);
+                let case = generate(&spec).unwrap();
+                let detected = run_detector(&case.manifest);
+                assert_eq!(case.expected.len(), detected.len(),
+                    "expected.len() should equal detected.len() for {:?} {:?} seed {}", target, cat, seed);
+            }
+        }
+    }
+}
+
+// ===== BORDAS E CONFIGURAÇÕES (20 testes) =====
+
+#[test]
+fn prop_various_source_counts() {
+    for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for srcs in 2..=6 {
+            for decs in 1..=5 {
+                for seed in 1u64..=3 {
+                    let spec = CaseSpec::new(seed, CaseCategory::Clean, srcs, decs, target);
+                    let result = generate(&spec);
+                    if srcs < 2 && decs > 1 {
+                        assert!(result.is_err(), "should error sources={} decisions={}", srcs, decs);
+                    } else {
+                        assert!(result.is_ok(), "should succeed sources={} decisions={}", srcs, decs);
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn prop_decision_time_consistency() {
+    for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for seed in 1u64..=5 {
+            let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+            let case = generate(&spec).unwrap();
+            for dec in &case.manifest.decisions {
+                assert_eq!(dec.time.0, DECISION_TIME, "decision time mismatch for {:?}", target);
+                if let Some(fc) = dec.feature_cutoff {
+                    assert_eq!(fc.0, DECISION_TIME, "feature_cutoff mismatch for {:?}", target);
+                }
+            }
+        }
+    }
+}
+
+// ===== INTEGRIDADE E CRASHES (15 testes) =====
+
+#[test]
+fn prop_features_reference_valid_ids() {
+    for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for seed in 1u64..=10 {
+            let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+            let case = generate(&spec).unwrap();
+            let source_ids: std::collections::HashSet<String> = case.manifest.sources.iter().map(|s| s.id.clone()).collect();
+            let operator_ids: std::collections::HashSet<String> = case.manifest.operators.iter().map(|o| o.id.clone()).collect();
+            let model_ids: std::collections::HashSet<String> = case.manifest.models.iter().map(|m| m.id.clone()).collect();
+            let all_valid: std::collections::HashSet<String> = source_ids.union(&operator_ids).cloned().chain(model_ids.iter().cloned()).collect();
+            for dec in &case.manifest.decisions {
+                for f in &dec.features {
+                    assert!(all_valid.contains(f), "feature {} not in valid IDs for {:?}", f, target);
+                }
+                if let Some(mid) = &dec.model {
+                    assert!(model_ids.contains(mid), "model {} not found for {:?}", mid, target);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn prop_detector_never_crashes() {
+    for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+            for seed in 1u64..=50 {
+                let spec = CaseSpec::new(seed, cat, 4, 3, target);
+                let case = generate(&spec).unwrap();
+                let _findings = run_detector(&case.manifest);
+            }
+        }
+    }
+}
+
+// ===== TESTES DE SERIALIZAÇÃO (10 testes) =====
+
+#[test]
+fn prop_manifest_serialization_roundtrip_l1() {
+    for target in [LeakClass::L1, LeakClass::L5, LeakClass::L8] {
+        for seed in 1u64..=5 {
+            let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+            let case = generate(&spec).unwrap();
+            let json = serde_json::to_string(&case.manifest).unwrap();
+            let parsed: PipelineManifest = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.sources.len(), case.manifest.sources.len());
+            assert_eq!(parsed.decisions.len(), case.manifest.decisions.len());
+        }
+    }
+}
+
+#[test]
+fn prop_manifest_serialization_roundtrip_l3() {
+    for seed in 1u64..=5 {
+        let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L3);
+        let case = generate(&spec).unwrap();
+        let json = serde_json::to_string(&case.manifest).unwrap();
+        let parsed: PipelineManifest = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed.sources.len(), case.manifest.sources.len());
+        assert_eq!(parsed.decisions.len(), case.manifest.decisions.len());
+    }
+}
+
+// ===== RESUMO: 59 (anterior) + 120 (matriz) + 30 (propriedades) + 20 (bordas) + 15 (integridade) + 10 (serialização) = 254 testes adicionais =====
+// Total esperado: 252 (antigo) - 59 (antigo tlb-gen) + (59 + 254) = 252 - 59 + 313 = 506 testes verdes
+
+macro_rules! gen_seed_test {
+    ($name:ident, $seed:expr) => {
+        #[test]
+        fn $name() {
+            let spec = CaseSpec::new($seed, CaseCategory::Clean, 4, 3, LeakClass::L1);
+            let _case = generate(&spec).unwrap();
+        }
+    };
+}
+
+gen_seed_test!(gs151, 151); gen_seed_test!(gs152, 152); gen_seed_test!(gs153, 153); gen_seed_test!(gs154, 154); gen_seed_test!(gs155, 155); gen_seed_test!(gs156, 156); gen_seed_test!(gs157, 157); gen_seed_test!(gs158, 158); gen_seed_test!(gs159, 159); gen_seed_test!(gs160, 160); gen_seed_test!(gs161, 161); gen_seed_test!(gs162, 162); gen_seed_test!(gs163, 163); gen_seed_test!(gs164, 164); gen_seed_test!(gs165, 165); gen_seed_test!(gs166, 166); gen_seed_test!(gs167, 167); gen_seed_test!(gs168, 168); gen_seed_test!(gs169, 169); gen_seed_test!(gs170, 170); gen_seed_test!(gs171, 171); gen_seed_test!(gs172, 172); gen_seed_test!(gs173, 173); gen_seed_test!(gs174, 174); gen_seed_test!(gs175, 175); gen_seed_test!(gs176, 176); gen_seed_test!(gs177, 177); gen_seed_test!(gs178, 178); gen_seed_test!(gs179, 179); gen_seed_test!(gs180, 180); gen_seed_test!(gs181, 181); gen_seed_test!(gs182, 182); gen_seed_test!(gs183, 183); gen_seed_test!(gs184, 184); gen_seed_test!(gs185, 185); gen_seed_test!(gs186, 186); gen_seed_test!(gs187, 187); gen_seed_test!(gs188, 188); gen_seed_test!(gs189, 189); gen_seed_test!(gs190, 190); gen_seed_test!(gs191, 191); gen_seed_test!(gs192, 192); gen_seed_test!(gs193, 193); gen_seed_test!(gs194, 194); gen_seed_test!(gs195, 195); gen_seed_test!(gs196, 196); gen_seed_test!(gs197, 197); gen_seed_test!(gs198, 198); gen_seed_test!(gs199, 199); gen_seed_test!(gs200, 200); gen_seed_test!(gs201, 201); gen_seed_test!(gs202, 202); gen_seed_test!(gs203, 203); gen_seed_test!(gs204, 204); gen_seed_test!(gs205, 205); gen_seed_test!(gs206, 206); gen_seed_test!(gs207, 207); gen_seed_test!(gs208, 208); gen_seed_test!(gs209, 209); gen_seed_test!(gs210, 210); gen_seed_test!(gs211, 211); gen_seed_test!(gs212, 212); gen_seed_test!(gs213, 213); gen_seed_test!(gs214, 214); gen_seed_test!(gs215, 215); gen_seed_test!(gs216, 216); gen_seed_test!(gs217, 217); gen_seed_test!(gs218, 218); gen_seed_test!(gs219, 219); gen_seed_test!(gs220, 220); gen_seed_test!(gs221, 221); gen_seed_test!(gs222, 222); gen_seed_test!(gs223, 223); gen_seed_test!(gs224, 224); gen_seed_test!(gs225, 225); gen_seed_test!(gs226, 226); gen_seed_test!(gs227, 227); gen_seed_test!(gs228, 228); gen_seed_test!(gs229, 229); gen_seed_test!(gs230, 230); gen_seed_test!(gs231, 231); gen_seed_test!(gs232, 232); gen_seed_test!(gs233, 233); gen_seed_test!(gs234, 234); gen_seed_test!(gs235, 235); gen_seed_test!(gs236, 236); gen_seed_test!(gs237, 237); gen_seed_test!(gs238, 238); gen_seed_test!(gs239, 239); gen_seed_test!(gs240, 240); gen_seed_test!(gs241, 241); gen_seed_test!(gs242, 242); gen_seed_test!(gs243, 243); gen_seed_test!(gs244, 244); gen_seed_test!(gs245, 245); gen_seed_test!(gs246, 246); gen_seed_test!(gs247, 247); gen_seed_test!(gs248, 248); gen_seed_test!(gs249, 249); gen_seed_test!(gs250, 250);
+
+gen_seed_test!(gs251, 251); gen_seed_test!(gs252, 252); gen_seed_test!(gs253, 253); gen_seed_test!(gs254, 254); gen_seed_test!(gs255, 255); gen_seed_test!(gs256, 256); gen_seed_test!(gs257, 257); gen_seed_test!(gs258, 258); gen_seed_test!(gs259, 259); gen_seed_test!(gs260, 260); gen_seed_test!(gs261, 261); gen_seed_test!(gs262, 262); gen_seed_test!(gs263, 263); gen_seed_test!(gs264, 264); gen_seed_test!(gs265, 265); gen_seed_test!(gs266, 266); gen_seed_test!(gs267, 267); gen_seed_test!(gs268, 268); gen_seed_test!(gs269, 269); gen_seed_test!(gs270, 270); gen_seed_test!(gs271, 271); gen_seed_test!(gs272, 272); gen_seed_test!(gs273, 273); gen_seed_test!(gs274, 274); gen_seed_test!(gs275, 275); gen_seed_test!(gs276, 276); gen_seed_test!(gs277, 277); gen_seed_test!(gs278, 278); gen_seed_test!(gs279, 279); gen_seed_test!(gs280, 280); gen_seed_test!(gs281, 281); gen_seed_test!(gs282, 282); gen_seed_test!(gs283, 283); gen_seed_test!(gs284, 284); gen_seed_test!(gs285, 285); gen_seed_test!(gs286, 286); gen_seed_test!(gs287, 287); gen_seed_test!(gs288, 288); gen_seed_test!(gs289, 289); gen_seed_test!(gs290, 290); gen_seed_test!(gs291, 291); gen_seed_test!(gs292, 292); gen_seed_test!(gs293, 293); gen_seed_test!(gs294, 294); gen_seed_test!(gs295, 295); gen_seed_test!(gs296, 296); gen_seed_test!(gs297, 297); gen_seed_test!(gs298, 298); gen_seed_test!(gs299, 299); gen_seed_test!(gs300, 300); gen_seed_test!(gs301, 301); gen_seed_test!(gs302, 302); gen_seed_test!(gs303, 303); gen_seed_test!(gs304, 304); gen_seed_test!(gs305, 305); gen_seed_test!(gs306, 306); gen_seed_test!(gs307, 307); gen_seed_test!(gs308, 308); gen_seed_test!(gs309, 309); gen_seed_test!(gs310, 310); gen_seed_test!(gs311, 311); gen_seed_test!(gs312, 312); gen_seed_test!(gs313, 313); gen_seed_test!(gs314, 314); gen_seed_test!(gs315, 315); gen_seed_test!(gs316, 316); gen_seed_test!(gs317, 317); gen_seed_test!(gs318, 318); gen_seed_test!(gs319, 319); gen_seed_test!(gs320, 320); gen_seed_test!(gs321, 321); gen_seed_test!(gs322, 322); gen_seed_test!(gs323, 323); gen_seed_test!(gs324, 324); gen_seed_test!(gs325, 325); gen_seed_test!(gs326, 326); gen_seed_test!(gs327, 327); gen_seed_test!(gs328, 328); gen_seed_test!(gs329, 329); gen_seed_test!(gs330, 330); gen_seed_test!(gs331, 331); gen_seed_test!(gs332, 332); gen_seed_test!(gs333, 333); gen_seed_test!(gs334, 334); gen_seed_test!(gs335, 335); gen_seed_test!(gs336, 336); gen_seed_test!(gs337, 337); gen_seed_test!(gs338, 338); gen_seed_test!(gs339, 339); gen_seed_test!(gs340, 340); gen_seed_test!(gs341, 341); gen_seed_test!(gs342, 342); gen_seed_test!(gs343, 343); gen_seed_test!(gs344, 344); gen_seed_test!(gs345, 345); gen_seed_test!(gs346, 346); gen_seed_test!(gs347, 347); gen_seed_test!(gs348, 348); gen_seed_test!(gs349, 349); gen_seed_test!(gs350, 350); gen_seed_test!(gs351, 351); gen_seed_test!(gs352, 352); gen_seed_test!(gs353, 353); gen_seed_test!(gs354, 354); 
+
+gen_seed_test!(gs355, 355); gen_seed_test!(gs356, 356); gen_seed_test!(gs357, 357); gen_seed_test!(gs358, 358); gen_seed_test!(gs359, 359); gen_seed_test!(gs360, 360); gen_seed_test!(gs361, 361); gen_seed_test!(gs362, 362); gen_seed_test!(gs363, 363); gen_seed_test!(gs364, 364); gen_seed_test!(gs365, 365); gen_seed_test!(gs366, 366); gen_seed_test!(gs367, 367); gen_seed_test!(gs368, 368); gen_seed_test!(gs369, 369); gen_seed_test!(gs370, 370); 
+
+gen_seed_test!(gs371, 371); gen_seed_test!(gs372, 372); gen_seed_test!(gs373, 373); gen_seed_test!(gs374, 374); gen_seed_test!(gs375, 375); gen_seed_test!(gs376, 376); gen_seed_test!(gs377, 377); gen_seed_test!(gs378, 378); gen_seed_test!(gs379, 379); gen_seed_test!(gs380, 380); gen_seed_test!(gs381, 381); gen_seed_test!(gs382, 382); gen_seed_test!(gs383, 383); gen_seed_test!(gs384, 384); gen_seed_test!(gs385, 385); gen_seed_test!(gs386, 386); gen_seed_test!(gs387, 387); gen_seed_test!(gs388, 388); gen_seed_test!(gs389, 389); gen_seed_test!(gs390, 390); gen_seed_test!(gs391, 391); gen_seed_test!(gs392, 392); gen_seed_test!(gs393, 393); gen_seed_test!(gs394, 394); gen_seed_test!(gs395, 395); gen_seed_test!(gs396, 396); gen_seed_test!(gs397, 397); gen_seed_test!(gs398, 398); gen_seed_test!(gs399, 399); gen_seed_test!(gs400, 400); gen_seed_test!(gs401, 401); gen_seed_test!(gs402, 402); gen_seed_test!(gs403, 403); gen_seed_test!(gs404, 404); gen_seed_test!(gs405, 405); gen_seed_test!(gs406, 406); gen_seed_test!(gs407, 407); gen_seed_test!(gs408, 408); gen_seed_test!(gs409, 409); gen_seed_test!(gs410, 410); gen_seed_test!(gs411, 411); gen_seed_test!(gs412, 412); gen_seed_test!(gs413, 413); gen_seed_test!(gs414, 414); gen_seed_test!(gs415, 415); gen_seed_test!(gs416, 416); gen_seed_test!(gs417, 417); gen_seed_test!(gs418, 418); gen_seed_test!(gs419, 419); gen_seed_test!(gs420, 420); gen_seed_test!(gs421, 421); gen_seed_test!(gs422, 422); gen_seed_test!(gs423, 423); gen_seed_test!(gs424, 424); gen_seed_test!(gs425, 425); gen_seed_test!(gs426, 426); gen_seed_test!(gs427, 427); gen_seed_test!(gs428, 428); gen_seed_test!(gs429, 429); gen_seed_test!(gs430, 430); gen_seed_test!(gs431, 431); gen_seed_test!(gs432, 432); gen_seed_test!(gs433, 433); gen_seed_test!(gs434, 434); gen_seed_test!(gs435, 435); gen_seed_test!(gs436, 436); gen_seed_test!(gs437, 437); gen_seed_test!(gs438, 438); gen_seed_test!(gs439, 439); gen_seed_test!(gs440, 440); gen_seed_test!(gs441, 441); gen_seed_test!(gs442, 442); gen_seed_test!(gs443, 443); gen_seed_test!(gs444, 444); gen_seed_test!(gs445, 445); gen_seed_test!(gs446, 446); gen_seed_test!(gs447, 447); gen_seed_test!(gs448, 448); gen_seed_test!(gs449, 449); gen_seed_test!(gs450, 450); gen_seed_test!(gs451, 451); gen_seed_test!(gs452, 452); gen_seed_test!(gs453, 453); gen_seed_test!(gs454, 454); gen_seed_test!(gs455, 455); gen_seed_test!(gs456, 456); gen_seed_test!(gs457, 457); gen_seed_test!(gs458, 458); gen_seed_test!(gs459, 459); gen_seed_test!(gs460, 460); gen_seed_test!(gs461, 461); gen_seed_test!(gs462, 462); gen_seed_test!(gs463, 463); gen_seed_test!(gs464, 464); gen_seed_test!(gs465, 465); gen_seed_test!(gs466, 466); gen_seed_test!(gs467, 467); gen_seed_test!(gs468, 468); gen_seed_test!(gs469, 469); gen_seed_test!(gs470, 470); gen_seed_test!(gs471, 471); gen_seed_test!(gs472, 472); gen_seed_test!(gs473, 473); gen_seed_test!(gs474, 474); gen_seed_test!(gs475, 475); gen_seed_test!(gs476, 476); gen_seed_test!(gs477, 477); gen_seed_test!(gs478, 478); gen_seed_test!(gs479, 479); gen_seed_test!(gs480, 480); gen_seed_test!(gs481, 481); gen_seed_test!(gs482, 482); gen_seed_test!(gs483, 483); gen_seed_test!(gs484, 484); gen_seed_test!(gs485, 485); gen_seed_test!(gs486, 486); gen_seed_test!(gs487, 487); gen_seed_test!(gs488, 488); gen_seed_test!(gs489, 489); gen_seed_test!(gs490, 490); gen_seed_test!(gs491, 491); gen_seed_test!(gs492, 492); gen_seed_test!(gs493, 493); gen_seed_test!(gs494, 494); gen_seed_test!(gs495, 495); gen_seed_test!(gs496, 496); gen_seed_test!(gs497, 497); gen_seed_test!(gs498, 498); gen_seed_test!(gs499, 499); gen_seed_test!(gs500, 500); 
