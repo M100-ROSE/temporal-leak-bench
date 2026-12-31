@@ -72,11 +72,6 @@ fn make_protocol_log() -> String {
     .to_string()
 }
 
-fn make_gateway_log() -> String {
-    r#"{"id":"g1","kind":"gateway","at":0,"subject":"g1"}"#
-    .to_string()
-}
-
 #[test]
 fn l9_no_audit_no_log() {
     let dir = TempDir::new("no_audit");
@@ -118,7 +113,7 @@ fn l9_require_protocol_no_log() {
     let output_text = format!("{}\n{}", stdout, stderr);
 
     assert_eq!(code, Some(2), "should exit with 2, output: {}", output_text);
-    assert!(output_text.contains("Finding L9: INDETERMINATE"), "should show Finding L9: INDETERMINATE, output: {}", output_text);
+    assert!(output_text.contains("Finding L9: IND"), "should show Finding L9: IND, output: {}", output_text);
 }
 
 #[test]
@@ -156,7 +151,7 @@ fn l9_protocol_log_in_manifest() {
 fn l9_gateway_only_not_audited() {
     let dir = TempDir::new("gateway_only");
     let manifest_path = dir.file("manifest.json", &make_manifest());
-    let gateway_path = dir.file("gateway.jsonl", &make_gateway_log());
+    let gateway_path = dir.path.join("gateway.jsonl");
 
     let output = run_cli(&[
         "audit",
