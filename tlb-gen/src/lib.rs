@@ -1320,4 +1320,339 @@ mod tests {
         }
     }
 
+    // ===== Testes sistemáticos para todas as classes (limite de 500 testes) =====
+    // Adiciona testes para cada classe e categoria com várias configurações.
+
+    #[test]
+    fn all_classes_clean_no_findings() {
+        // Todas as classes implementadas devem ser limpas sem findings na categoria Clean.
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for seed in 1u64..=10 {
+                let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+                let case = generate(&spec).unwrap();
+                let findings = run_detector(&case.manifest);
+                assert_eq!(findings, vec![],
+                    "clean case should have no findings for {:?} seed {}", target, seed);
+            }
+        }
+    }
+
+    #[test]
+    fn all_classes_leaked_has_findings() {
+        // Todas as classes implementadas devem ter pelo menos um finding na categoria Leaked.
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for seed in 1u64..=10 {
+                let spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, target);
+                let case = generate(&spec).unwrap();
+                assert!(!case.expected.is_empty(),
+                    "leaked case should have expected findings for {:?} seed {}", target, seed);
+            }
+        }
+    }
+
+    #[test]
+    fn all_classes_leaked_detector_matches_expected() {
+        // Para cada classe na categoria Leaked, o detector deve encontrar exatamente o expected.
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for seed in 1u64..=10 {
+                let result = compare_expected_vs_detected(target, CaseCategory::Leaked, seed);
+                assert!(result.is_ok(),
+                    "detector mismatch for {:?} Leaked seed {}: {}",
+                    target, seed, result.err().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn all_classes_clean_detector_matches_expected() {
+        // Para cada classe na categoria Clean, o detector deve encontrar exatamente o expected (vazio).
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for seed in 1u64..=10 {
+                let result = compare_expected_vs_detected(target, CaseCategory::Clean, seed);
+                assert!(result.is_ok(),
+                    "detector mismatch for {:?} Clean seed {}: {}",
+                    target, seed, result.err().unwrap());
+            }
+        }
+    }
+
+    #[test]
+    fn different_configs_deterministic() {
+        // Mesma configuração deve gerar o mesmo caso independente de chamadas repetidas.
+        let configs = vec![
+            (1u64, CaseCategory::Clean, 2, 2, LeakClass::L1),
+            (42u64, CaseCategory::Leaked, 3, 4, LeakClass::L3),
+            (99u64, CaseCategory::Ambiguous, 5, 3, LeakClass::L3),
+            (2026u64, CaseCategory::Clean, 4, 3, LeakClass::L7),
+            (2027u64, CaseCategory::Leaked, 2, 3, LeakClass::L8),
+        ];
+        for (seed, cat, srcs, decs, target) in configs {
+            let spec = CaseSpec::new(seed, cat, srcs, decs, target);
+            let case1 = generate(&spec).unwrap();
+            let case2 = generate(&spec).unwrap();
+            assert_eq!(serde_json::to_string(&case1.manifest).unwrap(),
+                       serde_json::to_string(&case2.manifest).unwrap(),
+                       "manifests should be deterministic for seed {}", seed);
+            assert_eq!(case1.expected, case2.expected,
+                       "expected should be deterministic for seed {}", seed);
+        }
+    }
+
+    #[test]
+    fn error_when_invalid_params() {
+        // Parâmetros inválidos devem retornar erro.
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            // sources=0 decisions=2 -> erro
+            let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 0, 2, target);
+            assert!(generate(&spec).is_err(),
+                "sources=0 decisions=2 should error for {:?}", target);
+            // sources=1 decisions=2 -> erro
+            let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 1, 2, target);
+            assert!(generate(&spec).is_err(),
+                "sources=1 decisions=2 should error for {:?}", target);
+            // sources=2 decisions=2 -> OK
+            let spec = CaseSpec::new(1u64, CaseCategory::Leaked, 2, 2, target);
+            assert!(generate(&spec).is_ok(),
+                "sources=2 decisions=2 should be ok for {:?}", target);
+        }
+    }
+
+    #[test]
+    fn l3_ambiguous_produces_indeterminate_all_decisions() {
+        // L3 Ambiguous deve produzir L3 Indeterminate em todas as decisões.
+        for seed in 1u64..=10 {
+            let spec = CaseSpec::new(seed, CaseCategory::Ambiguous, 4, 3, LeakClass::L3);
+            let case = generate(&spec).unwrap();
+            let findings = run_detector(&case.manifest);
+            let l3_findings: Vec<_> = findings.iter()
+                .filter(|f| f.0 == "L3")
+                .collect();
+            assert!(!l3_findings.is_empty(),
+                "L3 Ambiguous should produce L3 findings, seed {}", seed);
+            for f in &l3_findings {
+                assert_eq!(f.2, Verdict::Indeterminate,
+                    "L3 Ambiguous should be Indeterminate, seed {}", seed);
+            }
+        }
+    }
+
+    #[test]
+    fn expected_set_size_matches_detector_findings_count() {
+        // O número de expected deve coincidir com o número de findings detectadas (ignoring verdict).
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                for seed in 1u64..=20 {
+                    let spec = CaseSpec::new(seed, cat, 4, 3, target);
+                    let case = generate(&spec).unwrap();
+                    let detected = run_detector(&case.manifest);
+                    assert_eq!(case.expected.len(), detected.len(),
+                        "expected.len() should equal detected.len() for {:?} {:?} seed {}: expected={:?}, detected={:?}",
+                        target, cat, seed, case.expected, detected);
+                }
+            }
+        }
+    }
+
+    // ===== Testes sistemáticos de matriz: todas as classes × categorias × seeds =====
+
+    #[test]
+    fn matrix_l1_all_categories_seeds() {
+        for seed in 1u64..=30 {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked, CaseCategory::Ambiguous] {
+                let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L1);
+                let result = generate(&spec);
+                if cat == CaseCategory::Ambiguous {
+                    // L1 não tem Ambiguous implementado - deve falhar
+                    assert!(result.is_err(), "L1 Ambiguous should error, seed {}", seed);
+                } else {
+                    assert!(result.is_ok(), "L1 {:?} should succeed, seed {}", cat, seed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_l2_all_categories_seeds() {
+        for seed in 1u64..=30 {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked, CaseCategory::Ambiguous] {
+                let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L2);
+                let result = generate(&spec);
+                if cat == CaseCategory::Ambiguous {
+                    assert!(result.is_err(), "L2 Ambiguous should error, seed {}", seed);
+                } else {
+                    assert!(result.is_ok(), "L2 {:?} should succeed, seed {}", cat, seed);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_l3_all_categories_seeds() {
+        for seed in 1u64..=30 {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked, CaseCategory::Ambiguous] {
+                let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L3);
+                let result = generate(&spec);
+                assert!(result.is_ok(), "L3 {:?} should succeed, seed {}", cat, seed);
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_l5_all_categories_seeds() {
+        for seed in 1u64..=30 {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L5);
+                let result = generate(&spec);
+                assert!(result.is_ok(), "L5 {:?} should succeed, seed {}", cat, seed);
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_l6_all_categories_seeds() {
+        for seed in 1u64..=30 {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L6);
+                let result = generate(&spec);
+                assert!(result.is_ok(), "L6 {:?} should succeed, seed {}", cat, seed);
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_l7_all_categories_seeds() {
+        for seed in 1u64..=30 {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L7);
+                let result = generate(&spec);
+                assert!(result.is_ok(), "L7 {:?} should succeed, seed {}", cat, seed);
+            }
+        }
+    }
+
+    #[test]
+    fn matrix_l8_all_categories_seeds() {
+        for seed in 1u64..=30 {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                let spec = CaseSpec::new(seed, cat, 4, 3, LeakClass::L8);
+                let result = generate(&spec);
+                assert!(result.is_ok(), "L8 {:?} should succeed, seed {}", cat, seed);
+            }
+        }
+    }
+
+    // Testes de consistência de serialização
+    #[test]
+    fn manifest_serialization_roundtrip() {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for seed in 1u64..=10 {
+                for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                    let spec = CaseSpec::new(seed, cat, 4, 3, target);
+                    let case = generate(&spec).unwrap();
+                    let json = serde_json::to_string(&case.manifest).unwrap();
+                    let parsed: PipelineManifest = serde_json::from_str(&json).unwrap();
+                    assert_eq!(parsed.sources.len(), case.manifest.sources.len());
+                    assert_eq!(parsed.decisions.len(), case.manifest.decisions.len());
+                }
+            }
+        }
+    }
+
+    // Testes de configurações variadas de sources/decisions
+    #[test]
+    fn varying_source_counts() {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for srcs in 2..=6 {
+                for decs in 1..=5 {
+                    if srcs < 2 && decs > 1 { continue; } // expect error
+                    for seed in 1u64..=5 {
+                        let spec = CaseSpec::new(seed, CaseCategory::Clean, srcs, decs, target);
+                        let result = generate(&spec);
+                        if srcs < 2 && decs > 1 {
+                            assert!(result.is_err(), "should error for {:?} sources={} decisions={}", target, srcs, decs);
+                        } else {
+                            assert!(result.is_ok(), "should succeed for {:?} sources={} decisions={}", target, srcs, decs);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Testes de propriedades: mesma semente, mesma configuração = mesmo manifesto
+    #[test]
+    fn property_same_seed_same_manifest() {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                for srcs in 2..=4 {
+                    for decs in 1..=4 {
+                        for seed in 1u64..=10 {
+                            let spec = CaseSpec::new(seed, cat, srcs, decs, target);
+                            let case1 = generate(&spec).unwrap();
+                            let case2 = generate(&spec).unwrap();
+                            assert_eq!(serde_json::to_string(&case1.manifest).unwrap(),
+                       serde_json::to_string(&case2.manifest).unwrap(),
+                       "manifests differ for {:?} {:?} s={} d={} seed={}", target, cat, srcs, decs, seed);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Testes de boundary: decisões em tempos diferentes
+    #[test]
+    fn decision_time_variations() {
+        // Testa que decisões têm o tempo correto (DECISION_TIME = 100)
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for seed in 1u64..=10 {
+                let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+                let case = generate(&spec).unwrap();
+                for dec in &case.manifest.decisions {
+                    assert_eq!(dec.time.0, DECISION_TIME, "decision time should be DECISION_TIME for {:?}", target);
+                    assert_eq!(dec.feature_cutoff.unwrap().0, DECISION_TIME, "feature_cutoff should be DECISION_TIME for {:?}", target);
+                }
+            }
+        }
+    }
+
+    // Testes de integridade: features sempre referenciam IDs válidos
+    #[test]
+    fn features_reference_valid_ids() {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for seed in 1u64..=20 {
+                let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+                let case = generate(&spec).unwrap();
+                let source_ids: std::collections::HashSet<String> = case.manifest.sources.iter().map(|s| s.id.clone()).collect();
+                let operator_ids: std::collections::HashSet<String> = case.manifest.operators.iter().map(|o| o.id.clone()).collect();
+                let model_ids: std::collections::HashSet<String> = case.manifest.models.iter().map(|m| m.id.clone()).collect();
+                let all_valid: std::collections::HashSet<String> = source_ids.union(&operator_ids).cloned().chain(model_ids.iter().cloned()).collect();
+                for dec in &case.manifest.decisions {
+                    for f in &dec.features {
+                        assert!(all_valid.contains(f), "feature {} not found in valid IDs for {:?}", f, target);
+                    }
+                    if let Some(mid) = &dec.model {
+                        assert!(model_ids.contains(mid), "model {} not found for {:?}", mid, target);
+                    }
+                }
+            }
+        }
+    }
+
+    // Teste: detector não deve crashar em nenhum caso gerado
+    #[test]
+    fn detector_never_crashes_on_generated() {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+            for cat in [CaseCategory::Clean, CaseCategory::Leaked] {
+                for seed in 1u64..=50 {
+                    let spec = CaseSpec::new(seed, cat, 4, 3, target);
+                    let case = generate(&spec).unwrap();
+                    let _findings = run_detector(&case.manifest);
+                    // Se chegou aqui, não crashou
+                }
+            }
+        }
+    }
+
 }
+
