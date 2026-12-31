@@ -324,18 +324,13 @@ fn main() {
     // Track whether L9 was audited (via observed log or --require-protocol flag).
     let l9_audited = effective_log.is_some() || require_protocol;
 
-    let policy = tlb_protocol::ProtocolPolicy::default();
-    let log_for_audit = if l9_audited {
-        effective_log.unwrap_or_else(tlb_protocol::ProtocolLog::new)
-    } else {
-        // L9 not audited; still create empty log so audit can run if needed,
-        // but findings will not include L9 unless decisions have models and
-        // require_events_for_model is true.
-        tlb_protocol::ProtocolLog::new()
-    };
-    findings.extend(tlb_protocol::ProtocolAuditor::audit(
-        &manifest, &log_for_audit, &policy,
-    ));
+    if l9_audited {
+        let policy = tlb_protocol::ProtocolPolicy::default();
+        let log = effective_log.unwrap_or_else(tlb_protocol::ProtocolLog::new);
+        findings.extend(tlb_protocol::ProtocolAuditor::audit(
+            &manifest, &log, &policy,
+        ));
+    }
 
     // Optional WASM sandbox audit (F3): runs the module once per decision against
     // the manifest and records a `WASM` violation for every decision with a leak.
