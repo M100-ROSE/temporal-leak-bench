@@ -98,9 +98,18 @@ fn main() {
     let mut wasm_function: Option<String> = None;
     let mut into_wasm_function = false;
 
+    let mut require_protocol = false;
     let mut i = 3;
     while i < args_len {
         match args[i].as_str() {
+            "--require-protocol" => {
+                if require_protocol {
+                    eprintln!("Error: duplicate argument '--require-protocol'");
+                    process::exit(1);
+                }
+                require_protocol = true;
+                i += 1;
+            }
             "--out" => {
                 if into_out {
                     eprintln!("Error: duplicate argument '--out'");
@@ -312,10 +321,18 @@ fn main() {
         None
     };
 
-    // L9: only an observed protocol log can satisfy the audit. Without one,
-    // decisions with a model are not verified (L9 Indeterminate).
+    // Track whether L9 was audited (via observed log or --require-protocol flag).
+    let l9_audited = effective_log.is_some() || require_protocol;
+
     let policy = tlb_protocol::ProtocolPolicy::default();
-    let log_for_audit = effective_log.unwrap_or_else(tlb_protocol::ProtocolLog::new);
+    let log_for_audit = if l9_audited {
+        effective_log.unwrap_or_else(tlb_protocol::ProtocolLog::new)
+    } else {
+        // L9 not audited; still create empty log so audit can run if needed,
+        // but findings will not include L9 unless decisions have models and
+        // require_events_for_model is true.
+        tlb_protocol::ProtocolLog::new()
+    };
     findings.extend(tlb_protocol::ProtocolAuditor::audit(
         &manifest, &log_for_audit, &policy,
     ));
@@ -367,7 +384,7 @@ fn main() {
     let has_indeterminate = findings.iter().any(|f| f.verdict == Verdict::Indeterminate);
 
     // Generate and save report
-    let report = tlb_report::generate_report(manifest, findings);
+    let report = tlb_report::generate_report(manifest, findings, l9_audited);
     let report_path = Path::new(&out_dir).join("report.json");
     let report_path_str = report_path.to_string_lossy();
     if let Err(e) = tlb_report::save_report(&report, &report_path_str) {
@@ -394,6 +411,10 @@ fn main() {
             ),
             None => println!("Finding {}: {}", finding.class, finding.verdict),
         }
+    }
+
+    if !l9_audited {
+        println!("L9: não analisada");
     }
 
     if has_breach {

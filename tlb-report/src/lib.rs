@@ -9,14 +9,17 @@ const REPORT_SCHEMA_VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub struct Report {
     pub schema_version: u32,
+    #[serde(default)]
+    pub l9_analyzed: bool,
     pub manifest: PipelineManifest,
     pub findings: Vec<Finding>,
 }
 
 impl Report {
-    pub fn new(manifest: PipelineManifest, findings: Vec<Finding>) -> Self {
+    pub fn new(manifest: PipelineManifest, findings: Vec<Finding>, l9_analyzed: bool) -> Self {
         Self {
             schema_version: REPORT_SCHEMA_VERSION,
+            l9_analyzed,
             manifest,
             findings,
         }
@@ -65,6 +68,11 @@ impl Report {
                 None => s.push_str(&format!("- {}: {}\n", f.class, f.verdict)),
             }
         }
+
+        if !self.l9_analyzed {
+            s.push_str("\nL9: não analisada\n");
+        }
+
         s
     }
 
@@ -80,8 +88,12 @@ impl Report {
     }
 }
 
-pub fn generate_report(manifest: PipelineManifest, findings: Vec<Finding>) -> Report {
-    Report::new(manifest, findings)
+pub fn generate_report(
+    manifest: PipelineManifest,
+    findings: Vec<Finding>,
+    l9_analyzed: bool,
+) -> Report {
+    Report::new(manifest, findings, l9_analyzed)
 }
 
 pub fn load_manifest(path: &str) -> Result<PipelineManifest, String> {
@@ -135,12 +147,13 @@ mod tests {
                 verdict: Verdict::Violation,
                 decision_id: Some("dec1".into()),
             }],
+            false,
         );
         assert_eq!(report.schema_version, 1);
         assert_eq!(report.findings.len(), 1);
         assert_eq!(report.manifest.decisions.len(), 1);
 
-        let generated = generate_report(manifest(), vec![]);
+        let generated = generate_report(manifest(), vec![], false);
         assert!(generated.findings.is_empty());
     }
 
@@ -153,6 +166,7 @@ mod tests {
                 verdict: Verdict::StructuralProof,
                 decision_id: Some("dec1".into()),
             }],
+            false,
         );
         let json = report.to_json().unwrap();
         assert!(json.contains("\"StructuralProof\""));
@@ -190,6 +204,7 @@ mod tests {
                     decision_id: Some("dec1".into()),
                 },
             ],
+            false,
         );
         let md = report.to_markdown();
         assert!(md.starts_with("# Temporal Leak Bench Report\n\n"));
@@ -203,7 +218,7 @@ mod tests {
 
     #[test]
     fn markdown_without_findings_is_only_header_and_summary() {
-        let report = Report::new(manifest(), vec![]);
+        let report = Report::new(manifest(), vec![], true);
         let md = report.to_markdown();
         assert_eq!(
             md,
@@ -220,6 +235,7 @@ mod tests {
                 verdict: Verdict::Violation,
                 decision_id: Some("dec1".into()),
             }],
+            false,
         );
         let path = std::env::temp_dir().join(format!(
             "tlb-report-{}-{}.md",
@@ -252,7 +268,7 @@ mod tests {
         std::fs::write(&manifest_src_path, &json).unwrap();
 
         let loaded = load_manifest(manifest_src_path.to_str().unwrap()).unwrap();
-        let report = Report::new(loaded, vec![]);
+        let report = Report::new(loaded, vec![], false);
         save_report(&report, report_path.to_str().unwrap()).unwrap();
 
         let saved = std::fs::read_to_string(&report_path).unwrap();
@@ -287,7 +303,7 @@ mod tests {
 
     #[test]
     fn save_report_to_missing_directory_errors() {
-        let report = Report::new(manifest(), vec![]);
+        let report = Report::new(manifest(), vec![], false);
         let path = std::env::temp_dir()
             .join(format!("tlb-report-missing-{}", std::process::id()))
             .join("nested")
@@ -331,6 +347,7 @@ mod tests {
                     decision_id: Some("dec1".into()),
                 },
             ],
+            false,
         );
         let md = report.to_markdown();
         assert!(
@@ -346,7 +363,7 @@ mod tests {
 
     #[test]
     fn report_rejects_wrong_schema_version() {
-        let report = Report::new(manifest(), vec![]);
+        let report = Report::new(manifest(), vec![], false);
         assert!(report.verify_schema_version().is_ok());
 
         let mut bad_json = report.to_json().unwrap();
