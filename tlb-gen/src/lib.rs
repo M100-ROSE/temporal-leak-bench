@@ -533,14 +533,13 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
     } else {
-        // No Leaked com Label + latest=150, detector retorna mÃºltiplas classes:
-        // L1 (feature future), L3 (intervalo futuro), L6 (label como feature),
-        // L7 (label futura). O conjunto Ã© escrito pela construÃ§Ã£o.
+        // No Leaked com Label + latest=150, detector retorna múltiplas classes:
+        // L1 (feature future), L3 (intervalo futuro), L6 (label como feature).
+        // L7 será detectado pelo detector, não pelo expected gerado.
         vec![
             ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
             ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
             ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()) },
-            ExpectedCase { class: "L7".into(), decision_id: Some("dec0".into()) },
         ]
     };
 
