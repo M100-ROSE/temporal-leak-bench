@@ -164,7 +164,7 @@ fn generate_l2(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         vintages: None,
         protocol_log: None,
         evidence: None,
-        expected: if spec.category == CaseCategory::Clean { vec![] } else { vec![ExpectedCase { class: "L2".into(), decision_id: Some("dec0".into()) }] },
+        expected: if spec.category == CaseCategory::Clean { vec![] } else { vec![ExpectedCase { class: "L2".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) }] },
     })
 }
 
@@ -218,7 +218,7 @@ fn generate_l6(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         vintages: None,
         protocol_log: None,
         evidence: None,
-        expected: if spec.category == CaseCategory::Clean { vec![] } else { vec![ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()) }] },
+        expected: if spec.category == CaseCategory::Clean { vec![] } else { vec![ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) }] },
     })
 }
 
@@ -284,8 +284,8 @@ fn generate_l1(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         vec![]
     } else {
         vec![
-            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
-            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) },
+            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) },
         ]
     };
 
@@ -393,10 +393,10 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 
     let expected = match spec.category {
         CaseCategory::Clean => vec![],
-        CaseCategory::Leaked => vec![ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) }],
+        CaseCategory::Leaked => vec![ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Indeterminate) }],
         CaseCategory::Ambiguous => {
             // Conditional operator em todas as decisÃµes -> L3 Indeterminate para cada decisÃ£o
-            (0..n_decisions).map(|i| ExpectedCase { class: "L3".into(), decision_id: Some(format!("dec{}", i)) }).collect()
+            (0..n_decisions).map(|i| ExpectedCase { class: "L3".into(), decision_id: Some(format!("dec{}", i)), verdict: Some(Verdict::Indeterminate) }).collect()
         }
     };
 
@@ -728,10 +728,10 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         vec![]
     } else {
         vec![
-            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
-            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
-            ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()) },
-            ExpectedCase { class: "L7".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) },
+            ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) },
+            ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) },
+            ExpectedCase { class: "L7".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) },
         ]
     };
 
@@ -793,7 +793,7 @@ fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         vec![]
     } else {
         // L8 reporta para cada decisÃ£o que referencia o modelo m0.
-        (0..n_decisions).map(|i| ExpectedCase { class: "L8".into(), decision_id: Some(format!("dec{}", i)) }).collect()
+        (0..n_decisions).map(|i| ExpectedCase { class: "L8".into(), decision_id: Some(format!("dec{}", i)), verdict: Some(Verdict::Violation) }).collect()
     };
 
     Ok(GeneratedCase {
@@ -1356,7 +1356,7 @@ mod tests {
     fn compare_expected_vs_detected(target: LeakClass, category: CaseCategory, seed: u64) -> Result<(), String> {
         let spec = CaseSpec::new(seed, category, 4, 3, target);
         let case = generate(&spec).map_err(|e| format!("generate error: {}", e))?;
-        let detected_tuples: Vec<(String, Option<String>, Verdict)> = run_case_detector(&case.manifest)?;
+        let detected_tuples: Vec<(String, Option<String>, Verdict)> = run_case_detector(&case)?;
         
         // Converter para BTreeSet para comparar conjuntos ordenados (classe, decision_id, veredito)
         let expected_set: BTreeSet<(String, Option<String>, Verdict)> = case.expected.iter()
