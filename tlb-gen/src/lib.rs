@@ -1255,7 +1255,7 @@ mod tests {
 
     #[test]
     fn metrics_perfect_case() {
-        let expected = vec![ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()) }];
+        let expected = vec![ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()), verdict: None }];
         let detected = vec![DetectedCase { class: "L1".into(), decision_id: Some("dec1".into()) }];
         let cases = vec![EvaluatedCase { class: "L1".into(), decision_id: Some("dec1".into()) }];
         let m = compute_metrics(&expected, &detected, &cases);
@@ -1273,8 +1273,8 @@ mod tests {
     #[test]
     fn metrics_miss_case() {
         let expected = vec![
-            ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()) },
-            ExpectedCase { class: "L1".into(), decision_id: Some("dec2".into()) },
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()), verdict: None },
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec2".into()), verdict: None },
         ];
         let detected = vec![DetectedCase { class: "L1".into(), decision_id: Some("dec1".into()) }];
         let cases = vec![
@@ -1359,12 +1359,12 @@ mod tests {
         let detected_tuples: Vec<(String, Option<String>, Verdict)> = run_case_detector(&case)?;
         
         // Converter para BTreeSet para comparar conjuntos ordenados (classe, decision_id, veredito)
-        let expected_set: BTreeSet<(String, Option<String>, Verdict)> = case.expected.iter()
+        let expected_set: BTreeSet<(String, Option<String>, Option<Verdict>)> = case.expected.iter()
             .map(|e| (e.class.clone(), e.decision_id.clone(), e.verdict.clone()))
             .collect();
-        let detected_set: BTreeSet<(String, Option<String>, Verdict)> = detected_tuples
+        let detected_set: BTreeSet<(String, Option<String>, Option<Verdict>)> = detected_tuples
             .iter()
-            .cloned()
+            .map(|(c, d, v)| (c.clone(), d.clone(), Some(*v)))
             .collect();
         
         if expected_set != detected_set {
