@@ -1,0 +1,40 @@
+[package]
+name = "fuzz"
+version = "0.1.0"
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+tlb-manifest = { path = "../tlb-manifest" }
+tlb-protocol = { path = "../tlb-protocol" }
+tlb-dataset = { path = "../tlb-dataset" }
+serde_json = "1"
+
+[[bin]]
+name = "fuzz_target_manifest"
+path = "fuzz_target_manifest.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_target_protocol_log"
+path = "fuzz_target_protocol_log.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "fuzz_target_evidence"
+path = "fuzz_target_evidence.rs"
+test = false
+doc = false
+
+[profile.dev]
+opt-level = 1
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

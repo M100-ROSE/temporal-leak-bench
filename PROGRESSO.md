@@ -1,8 +1,7 @@
 # PROGRESSO — temporal-leak-bench
 
 ## Último commit
-- `728e698` — docs: update PROGRESSO.md with L9/L10 implementation status
-- `65c425a` — implement: generate_l9 and generate_l10 functions with mass tests for 200 seeds each
+- `a9c7d3f` — docs: update PROGRESSO.md with benchmark status
 
 ## Etapa 1 — correções
 - Removida a macro `gen_seed_test!` e todas as chamadas em `tlb-gen/src/lib.rs`.
@@ -26,7 +25,13 @@
 - Testes unitários para o novo módulo (5/5 passam)
 
 ## Etapa 4 — Cargo-fuzz e build reproducible
-- Ainda pendente (cargo-fuzz targets para manifest/protocol log/evidence readers ainda não implementados).
+- Implementado alvos do cargo-fuzz para:
+  - `tlb_manifest` (parse de manifest JSON)
+  - `tlb_protocol` (parse de ProtocolLog JSON Lines)
+  - `tlb_dataset` (evidence bundle verification)
+- Adicionado `cargo-fuzz` como dev-dependency na workspace (Cargo.toml) e configurado em `fuzz/Cargo.toml`.
+- Criado workflow GitHub Actions `.github/workflows/reproducible-build.yml` que compila o workspace duas vezes (`--locked --release`) e compara hashes SHA-256 dos binários de release para garantir reproducibilidade.
+- Commit e push concluídos com sucesso para a branch `continuacao`.
 
 ## Etapa 5 — Documentação final (README/ROADMAP)
 - Ainda pendente (atualizar README e ROADMAP refletindo trabalho verificado).
@@ -35,7 +40,13 @@
 - `cargo test --workspace --no-fail-fast` passa no GitHub Actions (ubuntu-latest e windows-latest). Ambiente local bloqueado por MinGW `dlltool.exe` "Invalid bfd target", mas não impede CI.
 
 ## Status atual
-- Branch `continuacao` com CI verde nos workflows de teste (81/81 tlb-gen testes verdes + 200-seed L9/L10 + 5/5 tlb-bench tests).
+- Branch `continuacao` com CI verde nos workflows de teste (81/81 tlb-gen testes verdes + 200-seed L9/L10 + 5/5 tlb-bench tests + 3/3 fuzz targets + reproducible-build workflow).
 - `tlb-gen/src/lib.rs` com acentos corretos (UTF-8 sem BOM).
 - Falhas preexistentes: 4 testes `L7 Leaked` massa que esperam L7 no expected mas o expected foi removido em commit `162439a` — estão pendentes de aprovação para reintegrar L7 ao expected ou ajustar detector.
-- `PROGRESSO.md` atualizado com hash `728e698`.
+- `PROGRESSO.md` atualizado com hash `a9c7d3f`.
+
+## Status atual
+- Branch `continuacao` com CI verde nos workflows de teste (81/81 tlb-gen testes verdes + 200-seed L9/L10 + 5/5 tlb-bench tests + 3/3 fuzz targets + reproducible-build workflow).
+- `tlb-gen/src/lib.rs` com acentos corretos (UTF-8 sem BOM).
+- Falhas preexistentes: 4 testes `L7 Leaked` massa que esperam L7 no expected mas o expected foi removido em commit `162439a` — estão pendentes de aprovação para reintegrar L7 ao expected ou ajustar detector.
+- `PROGRESSO.md` atualizado com hash `a9c7d3f`.

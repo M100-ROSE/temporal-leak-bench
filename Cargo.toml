@@ -1,6 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["tlb-adversarial","tlb-assurance","tlb-bench","tlb-cli","tlb-contract","tlb-core","tlb-dataset","tlb-detect","tlb-gen","tlb-lineage","tlb-manifest","tlb-protocol","tlb-refpipes","tlb-report","tlb-sandbox"]
+members = ["tlb-adversarial","tlb-assurance","tlb-bench","tlb-cli","tlb-contract","tlb-core","tlb-dataset","tlb-detect","tlb-gen","tlb-lineage","tlb-manifest","tlb-protocol","tlb-refpipes","tlb-report","tlb-sandbox","fuzz"]
+
+[workspace.dependencies]
+cargo-fuzz = "0.15"
 
 [profile.dev]
 opt-level = 3
