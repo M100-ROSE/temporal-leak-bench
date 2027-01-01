@@ -1294,7 +1294,7 @@ mod tests {
 
     #[test]
     fn metrics_fp_case() {
-        let expected = vec![ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()) }];
+        let expected = vec![ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()), verdict: None }];
         let detected = vec![DetectedCase { class: "L1".into(), decision_id: Some("dec2".into()) }];
         let cases = vec![
             EvaluatedCase { class: "L1".into(), decision_id: Some("dec1".into()) },
@@ -1314,8 +1314,8 @@ mod tests {
     #[test]
     fn metrics_two_rates_differ() {
         let expected = vec![
-            ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()) },
-            ExpectedCase { class: "L1".into(), decision_id: Some("dec2".into()) },
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec1".into()), verdict: None },
+            ExpectedCase { class: "L1".into(), decision_id: Some("dec2".into()), verdict: None },
         ];
         let detected = vec![
             DetectedCase { class: "L1".into(), decision_id: Some("dec1".into()) },
