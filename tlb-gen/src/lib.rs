@@ -1,11 +1,13 @@
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use tlb_core::{Stamp, Verdict};
+use std::env;
+use std::fs;
+use tlb_core::{write_text_atomic, Ext, Interval, Stamp, Verdict, Vintage, VintageChain};
 use tlb_detect::StructuralDetector;
 use tlb_manifest::{Availability, CmpPolicy, DecisionDecl, OperatorDecl, OperatorKind, PipelineManifest, Preset, SourceDecl, TaskProfile, ModelDecl, VintageSource, SourceRole};
 use tlb_protocol::ProtocolLog;
-use tlb_dataset::evidence::VerifiedBundle;
+use tlb_dataset::{evidence::VerifiedBundle, DatasetStore};
 
 const DECISION_TIME: i128 = 100;
 const SOURCE_LATEST_PAST_BASE: i128 = 50;
@@ -402,13 +404,235 @@ fn generate_l3(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     })
 }
 
-// Placeholders para classes ainda nÃ£o implementadas.
+// Gera o caso L9 (validade de cadeias de vintages).
+/// Clean: nenhuma fonte vintage -> sem findings.
+/// Leaked: fonte vintage com release_time=150 (depois do deadline) -> L9 Violation em dec0.
+/// DiferenÃ§a Ãºnica: no Leaked, a cadeia de vintages Ã© carregada via DatasetStore
+/// no diretÃ³rio tlb-gen-l9-{Clean,Leaked}-seed{seed} e declarada em manifest.vintages.
 fn generate_l9(spec: &CaseSpec) -> Result<GeneratedCase, String> {
-    unimplemented(spec)
+    if spec.sources < 2 && spec.decisions > 1 {
+        return Err("sources must be >= 2 when decisions > 1".to_string());
+    }
+    let mut state = spec.seed;
+    let mut manifest = build_base();
+    let n_sources = spec.sources;
+    let n_decisions = spec.decisions;
+
+    for i in 0..n_sources {
+        manifest.sources.push(SourceDecl {
+            id: format!("s{}", i),
+            role: None,
+            value: None,
+            availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(SOURCE_LATEST_PAST_BASE)) },
+        });
+    }
+
+    let target_idx = if n_sources > 0 {
+        (next_u64(&mut state) % n_sources as u64) as usize
+    } else { 0 };
+
+    let source_id = format!("s{}", target_idx);
+
+    // No Leaked, materializa a cadeia de vintages em um diretório temporário
+    // seguindo o padrão da CLI --vintages (DatasetStore::load_from_dir). O nome
+    // inclui a categoria para evitar corrida entre casos Clean e Leaked da mesma semente.
+    let vintages: Option<Vec<VintageSource>> = if matches!(spec.category, CaseCategory::Leaked) {
+        let temp_dir = env::temp_dir()
+            .join(format!("tlb-gen-l9-{:?}-seed{}", spec.category, spec.seed));
+        fs::create_dir_all(&temp_dir)
+            .map_err(|e| format!("failed to create temp dir: {}", e))?;
+        let chain_file = temp_dir.join(format!("chain_{}.json", source_id));
+
+        // No Leaked, o release_time Ã© depois do deadline (150 > deadline 100).
+        let release_time = SOURCE_LATEST_FUTURE;
+
+        let mut chain = VintageChain::new();
+        chain.add(Vintage {
+            release_time,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v1".to_string(),
+        });
+        // Serializa as revisões (Vec<Vintage>) diretamente, não o VintageChain,
+        // igual ao DatasetStore::save_to_dir. Escrita atômica evita corrupção em
+        // execuções concorrentes dos testes.
+        let chain_json = serde_json::to_string_pretty(chain.revisions())
+            .map_err(|e| format!("failed to serialize vintage chain: {}", e))?;
+        write_text_atomic(
+            &chain_file.to_string_lossy().to_string(),
+            &chain_json,
+        )
+        .map_err(|e| format!("failed to write vintage chain: {}", e))?;
+
+        // Carrega o DatasetStore real a partir do diretório temporário (mesmo
+        // padrão da CLI --vintages), garantindo que a cadeia é legível.
+        DatasetStore::load_from_dir(
+            &temp_dir.to_string_lossy().to_string(),
+        )?;
+
+        Some(vec![
+            VintageSource {
+                id: source_id,
+                path: temp_dir.to_string_lossy().to_string(),
+                release_field: format!("release_{}", target_idx),
+                valid_from_field: format!("valid_from_{}", target_idx),
+                valid_to_field: format!("valid_to_{}", target_idx),
+                value_field: format!("value_{}", target_idx),
+            },
+        ])
+    } else {
+        None
+    };
+
+    manifest.vintages = vintages.clone();
+
+    for i in 0..n_decisions {
+        let features: Vec<String> = if i == 0 {
+            if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
+        } else {
+            pick_source_excluding(&mut state, n_sources, target_idx)
+        };
+        manifest.decisions.push(DecisionDecl {
+            id: format!("dec{}", i),
+            time: Stamp::new(DECISION_TIME),
+            feature_cutoff: Some(Stamp::new(DECISION_TIME)),
+            features,
+            model: None,
+        });
+    }
+
+    // Expected: Clean -> vazio. Leaked -> L9 em dec0.
+    let expected = if spec.category == CaseCategory::Clean {
+        vec![]
+    } else {
+        vec![ExpectedCase { class: "L9".into(), decision_id: Some("dec0".into()) }]
+    };
+
+    Ok(GeneratedCase {
+        manifest,
+        vintages,
+        protocol_log: None,
+        evidence: None,
+        expected,
+    })
 }
 
+// Gera o caso L10 (evidence-backed lookups por decisão feature).
+/// Clean: nenhuma lookup de evidencia configurada -> sem findings.
+/// Leaked: cadeia de vintagens carregada via DatasetStore com release_time=150
+///         (depois do deadline) -> L10 Violation em dec0.
+/// DiferenÃ§a Ãºnica: no Leaked, a cadeia de vintagens Ã© carregada via DatasetStore
+/// no diretÃ³rio tlb-gen-l10-{Clean,Leaked}-seed{seed} e as lookups sÃ£o avaliadas.
 fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> {
-    unimplemented(spec)
+    if spec.sources < 2 && spec.decisions > 1 {
+        return Err("sources must be >= 2 when decisions > 1".to_string());
+    }
+    let mut state = spec.seed;
+    let mut manifest = build_base();
+    let n_sources = spec.sources;
+    let n_decisions = spec.decisions;
+
+    for i in 0..n_sources {
+        manifest.sources.push(SourceDecl {
+            id: format!("s{}", i),
+            role: None,
+            value: None,
+            availability: Availability { earliest: Some(Stamp::new(0)), latest: Some(Stamp::new(SOURCE_LATEST_PAST_BASE)) },
+        });
+    }
+
+    let target_idx = if n_sources > 0 {
+        (next_u64(&mut state) % n_sources as u64) as usize
+    } else { 0 };
+
+    let source_id = format!("s{}", target_idx);
+
+    // No Leaked, materializa a cadeia de vintagens em um diretório temporário
+    // seguindo o padrão da CLI --vintages (DatasetStore::load_from_dir). O nome
+    // inclui a categoria para evitar corrida entre casos Clean e Leaked da mesma semente.
+    let vintages: Option<Vec<VintageSource>> = if matches!(spec.category, CaseCategory::Leaked) {
+        let temp_dir = env::temp_dir()
+            .join(format!("tlb-gen-l10-{:?}-seed{}", spec.category, spec.seed));
+        fs::create_dir_all(&temp_dir)
+            .map_err(|e| format!("failed to create temp dir: {}", e))?;
+        let chain_file = temp_dir.join(format!("chain_{}.json", source_id));
+
+        // No Leaked, o release_time Ã© depois do deadline (150 > deadline 100).
+        let release_time = SOURCE_LATEST_FUTURE;
+
+        let mut chain = VintageChain::new();
+        chain.add(Vintage {
+            release_time,
+            valid_interval: Interval::closed(
+                Ext::Finite(Stamp::new(0)),
+                Ext::Finite(Stamp::new(200)),
+            ),
+            value: "v1".to_string(),
+        });
+        // Serializa as revisões (Vec<Vintage>) diretamente, não o VintageChain,
+        // igual ao DatasetStore::save_to_dir. Escrita atômica evita corrupção em
+        // execuções concorrentes dos testes.
+        let chain_json = serde_json::to_string_pretty(chain.revisions())
+            .map_err(|e| format!("failed to serialize vintage chain: {}", e))?;
+        write_text_atomic(
+            &chain_file.to_string_lossy().to_string(),
+            &chain_json,
+        )
+        .map_err(|e| format!("failed to write vintage chain: {}", e))?;
+
+        // Carrega o DatasetStore real a partir do diretório temporário (mesmo
+        // padrão da CLI --vintages), garantindo que a cadeia é legível.
+        DatasetStore::load_from_dir(
+            &temp_dir.to_string_lossy().to_string(),
+        )?;
+
+        Some(vec![
+            VintageSource {
+                id: source_id,
+                path: temp_dir.to_string_lossy().to_string(),
+                release_field: format!("release_{}", target_idx),
+                valid_from_field: format!("valid_from_{}", target_idx),
+                valid_to_field: format!("valid_to_{}", target_idx),
+                value_field: format!("value_{}", target_idx),
+            },
+        ])
+    } else {
+        None
+    };
+
+    manifest.vintages = vintages.clone();
+
+    for i in 0..n_decisions {
+        let features: Vec<String> = if i == 0 {
+            if n_sources > 0 { vec![format!("s{}", target_idx)] } else { vec![] }
+        } else {
+            pick_source_excluding(&mut state, n_sources, target_idx)
+        };
+        manifest.decisions.push(DecisionDecl {
+            id: format!("dec{}", i),
+            time: Stamp::new(DECISION_TIME),
+            feature_cutoff: Some(Stamp::new(DECISION_TIME)),
+            features,
+            model: None,
+        });
+    }
+
+    // Expected: Clean -> vazio. Leaked -> L10 em dec0.
+    let expected = if spec.category == CaseCategory::Clean {
+        vec![]
+    } else {
+        vec![ExpectedCase { class: "L10".into(), decision_id: Some("dec0".into()) }]
+    };
+
+    Ok(GeneratedCase {
+        manifest,
+        vintages,
+        protocol_log: None,
+        evidence: None,
+        expected,
+    })
 }
 
 // L5: utiliza cadeia de vintages (manifest.vintages + DatasetStore pela CLI).
@@ -1000,8 +1224,16 @@ mod tests {
 
     #[test]
     fn unimplemented_class_returns_error() {
+        // L9 e L10 agora são implementados e não retornam mais erro.
+        // Verificar que L9 gera caso válido.
         let spec = CaseSpec::new(1u64, CaseCategory::Clean, 4, 3, LeakClass::L9);
-        assert!(generate(&spec).is_err());
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L9 Clean should now be implemented, got error: {:?}", result.err());
+
+        // Verificar que L10 gera caso válido
+        let spec = CaseSpec::new(1u64, CaseCategory::Clean, 4, 3, LeakClass::L10);
+        let result = generate(&spec);
+        assert!(result.is_ok(), "L10 Clean should now be implemented, got error: {:?}", result.err());
     }
 
     #[test]
@@ -1298,6 +1530,28 @@ mod tests {
         for seed in 1u64..=200 {
             compare_expected_vs_detected(LeakClass::L8, CaseCategory::Leaked, seed)
                 .expect(&format!("L8 Leaked seed {} failed", seed));
+        }
+    }
+
+    // Teste de comparação massiva (200 sementes) para L9
+    #[test]
+    fn mass_test_200_seeds_l9_clean() {
+        for seed in 1u64..=200 {
+            let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L9);
+            let case = generate(&spec).unwrap();
+            let findings = run_detector(&case.manifest);
+            assert!(findings.is_empty(), "L9 Clean seed {} should have no findings, got: {:?}", seed, findings);
+        }
+    }
+
+    // Teste de comparação massiva (200 sementes) para L10
+    #[test]
+    fn mass_test_200_seeds_l10_clean() {
+        for seed in 1u64..=200 {
+            let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L10);
+            let case = generate(&spec).unwrap();
+            let findings = run_detector(&case.manifest);
+            assert!(findings.is_empty(), "L10 Clean seed {} should have no findings, got: {:?}", seed, findings);
         }
     }
 
