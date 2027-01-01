@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use tlb_gen::{
     CaseCategory, CaseSpec, DetectedCase, EvaluatedCase, ExpectedCase, LeakClass,
-    compute_metrics, generate, run_detector,
+    compute_metrics, generate, run_case_detector,
 };
 
 pub struct Bench;
@@ -173,7 +173,7 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
                 let spec = CaseSpec::new(seed, category, 4, 3, class);
                 match generate(&spec) {
                     Ok(case) => {
-                        let detected_tuples = run_detector(&case.manifest);
+                        let detected_tuples = run_case_detector(&case.manifest)?;
                         let detected: Vec<DetectedCase> = detected_tuples
                             .into_iter()
                             .map(|(c, d, _)| DetectedCase { class: c, decision_id: d })
@@ -232,6 +232,13 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
         }
 
         let class_metrics = compute_metrics(&all_expected, &all_detected, &all_cases);
+
+        // Guard: every class must have at least one true positive, otherwise the
+        // benchmark results are meaningless for that class.
+        let class_tp = class_metrics.get(&class_str).map(|m| m.tp).unwrap_or(0);
+        if class_tp == 0 {
+            return Err("some class has tp=0".to_string());
+        }
 
         let metrics_json = serde_json::json!({
             "tp": class_metrics.get(&class_str).map(|m| m.tp).unwrap_or(0),
