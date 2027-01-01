@@ -1,14 +1,12 @@
 [workspace]
 resolver = "2"
-members = ["tlb-adversarial","tlb-assurance","tlb-bench","tlb-cli","tlb-contract","tlb-core","tlb-dataset","tlb-detect","tlb-gen","tlb-lineage","tlb-manifest","tlb-protocol","tlb-refpipes","tlb-report","tlb-sandbox","fuzz"]
+members = ["tlb-adversarial","tlb-assurance","tlb-bench","tlb-cli","tlb-contract","tlb-core","tlb-dataset","tlb-detect","tlb-gen","tlb-lineage","tlb-manifest","tlb-protocol","tlb-refpipes","tlb-report","tlb-sandbox"]
 
-[workspace.dependencies]
-cargo-fuzz = "0.15"
+[workspace.lints.rust]
+unsafe_code = "forbid"
 
 [profile.dev]
 opt-level = 3
-[workspace.lints.rust]
-unsafe_code = "forbid"
 
 [profile.release]
 opt-level = 3

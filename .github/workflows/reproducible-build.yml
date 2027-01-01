@@ -118,4 +118,4 @@ jobs:
         run: cargo install cargo-fuzz --locked
 
       - name: Build fuzz targets
-        run: cargo fuzz build --debug
+        run: cargo fuzz build

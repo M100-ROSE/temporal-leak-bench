@@ -710,6 +710,9 @@ fn generate_l5(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 }
 
 // L7: disponibilidade de rÃ³tulo consumido como feature.
+// Limpo: fonte com role Label e latest=50 -> expecta L6 (label consumido como feature).
+// Vazado: fonte com role Label e latest=150 -> expecta L1, L3, L6 e L7.
+// Diferença única: latest (50 vs 150).
 fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     if spec.sources < 2 && spec.decisions > 1 {
         return Err("sources must be >= 2 when decisions > 1".to_string());
@@ -732,11 +735,15 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // DiferenÃ§a Ãºnica: no Leaked a fonte alvo Ã© Label e tem latest=150.
-    if matches!(spec.category, CaseCategory::Leaked) {
-        manifest.sources[label_idx].role = Some(SourceRole::Label);
-        manifest.sources[label_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
-    }
+    // Ambas as categorias usam a mesma fonte como rótulo e feature; só o latest muda.
+    manifest.sources[label_idx].role = Some(SourceRole::Label);
+
+    let latest_val = if matches!(spec.category, CaseCategory::Clean) {
+        SOURCE_LATEST_PAST_BASE
+    } else {
+        SOURCE_LATEST_FUTURE
+    };
+    manifest.sources[label_idx].availability.latest = Some(Stamp::new(latest_val));
 
     for i in 0..n_decisions {
         let features: Vec<String> = if i == 0 {
@@ -753,17 +760,18 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Expected para Clean: sem label consumido como feature, latest=50 -> nenhum finding.
+    // Expected: Clean -> L6 (label como feature, disponível em 50 antes da decisão).
+    // Vazado -> L1, L3, L6 e L7 (label futura consumida como feature).
     let expected = if spec.category == CaseCategory::Clean {
-        vec![]
+        vec![
+            ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()) },
+        ]
     } else {
-        // No Leaked com Label + latest=150, detector retorna múltiplas classes:
-        // L1 (feature future), L3 (intervalo futuro), L6 (label como feature).
-        // L7 será detectado pelo detector, não pelo expected gerado.
         vec![
             ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
             ExpectedCase { class: "L3".into(), decision_id: Some("dec0".into()) },
             ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()) },
+            ExpectedCase { class: "L7".into(), decision_id: Some("dec0".into()) },
         ]
     };
 
