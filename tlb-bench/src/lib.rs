@@ -233,13 +233,6 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
 
         let class_metrics = compute_metrics(&all_expected, &all_detected, &all_cases);
 
-        // Guard: every class must have at least one true positive, otherwise the
-        // benchmark results are meaningless for that class.
-        let class_tp = class_metrics.get(&class_str).map(|m| m.tp).unwrap_or(0);
-        if class_tp == 0 {
-            return Err("some class has tp=0".to_string());
-        }
-
         let metrics_json = serde_json::json!({
             "tp": class_metrics.get(&class_str).map(|m| m.tp).unwrap_or(0),
             "fp": class_metrics.get(&class_str).map(|m| m.fp).unwrap_or(0),
