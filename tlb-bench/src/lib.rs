@@ -173,7 +173,7 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
                 let spec = CaseSpec::new(seed, category, 4, 3, class);
                 match generate(&spec) {
                     Ok(case) => {
-                        let detected_tuples = run_case_detector(&case.manifest)?;
+                        let detected_tuples = run_case_detector(&case)?;
                         let detected: Vec<DetectedCase> = detected_tuples
                             .into_iter()
                             .map(|(c, d, _)| DetectedCase { class: c, decision_id: d })

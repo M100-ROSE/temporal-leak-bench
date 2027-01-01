@@ -1581,7 +1581,7 @@ mod tests {
             for seed in 1u64..=10 {
                 let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
                 let case = generate(&spec).unwrap();
-                let findings = run_case_detector(&case.manifest).expect("detector error");
+                let findings = run_case_detector(&case).expect("detector error");
                 assert_eq!(findings, vec![],
                     "clean case should have no findings for {:?} seed {}", target, seed);
             }
@@ -1695,7 +1695,7 @@ mod tests {
                 for seed in 1u64..=20 {
                     let spec = CaseSpec::new(seed, cat, 4, 3, target);
                     let case = generate(&spec).unwrap();
-                    let detected = run_case_detector(&case.manifest).expect("detector error");
+                    let detected = run_case_detector(&case).expect("detector error");
                     assert_eq!(case.expected.len(), detected.len(),
                         "expected.len() should equal detected.len() for {:?} {:?} seed {}: expected={:?}, detected={:?}",
                         target, cat, seed, case.expected, detected);
@@ -1898,7 +1898,7 @@ mod tests {
                 for seed in 1u64..=50 {
                     let spec = CaseSpec::new(seed, cat, 4, 3, target);
                     let case = generate(&spec).unwrap();
-                    let _findings = run_case_detector(&case.manifest).expect("detector error");
+                    let _findings = run_case_detector(&case).expect("detector error");
                     // Se chegou aqui, nÃ£o crashou
                 }
             }
@@ -1988,7 +1988,7 @@ fn matrix_l5_clean_seeds() {
         let result = generate(&spec);
         assert!(result.is_ok(), "L5 Clean seed {} should succeed", seed);
         let case = result.unwrap();
-        let findings = run_case_detector(&case.manifest).expect("L5 Clean detector error");
+        let findings = run_case_detector(&case).expect("L5 Clean detector error");
         assert_eq!(findings.len(), 0, "L5 Clean seed {} should have no findings", seed);
     }
 }
@@ -2000,7 +2000,7 @@ fn matrix_l5_leaked_seeds() {
         let result = generate(&spec);
         assert!(result.is_ok(), "L5 Leaked seed {} should succeed", seed);
         let case = result.unwrap();
-        let findings = run_case_detector(&case.manifest).expect("L5 Leaked detector error");
+        let findings = run_case_detector(&case).expect("L5 Leaked detector error");
         assert!(!findings.is_empty(), "L5 Leaked seed {} should have findings", seed);
     }
 }
@@ -2106,7 +2106,7 @@ fn prop_expected_matches_detected_count() {
             for seed in 1u64..=20 {
                 let spec = CaseSpec::new(seed, cat, 4, 3, target);
                 let case = generate(&spec).unwrap();
-                let detected = run_case_detector(&case.manifest).expect("detector error");
+                let detected = run_case_detector(&case).expect("detector error");
                 assert_eq!(case.expected.len(), detected.len(),
                     "expected.len() should equal detected.len() for {:?} {:?} seed {}", target, cat, seed);
             }
