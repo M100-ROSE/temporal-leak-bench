@@ -735,33 +735,16 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         (next_u64(&mut state) % n_sources as u64) as usize
     } else { 0 };
 
-    // Ambas as categorias usam a mesma fonte como rótulo e feature; só o latest muda.
-    manifest.sources[label_idx].role = Some(SourceRole::Label);
-
-    let latest_val = if matches!(spec.category, CaseCategory::Clean) {
-        SOURCE_LATEST_PAST_BASE
-    } else {
-        SOURCE_LATEST_FUTURE
-    };
-    manifest.sources[label_idx].availability.latest = Some(Stamp::new(latest_val));
+    // Diferença única entre Clean e Leaked: no Leaked a fonte alvo é Label
+    // e tem latest=150 (futuro). No Clean a mesma fonte tem role=None e
+    // latest=50 (passado), e as features continuam idênticas.
+    if matches!(spec.category, CaseCategory::Leaked) {
+        manifest.sources[label_idx].role = Some(SourceRole::Label);
+        manifest.sources[label_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
+    }
 
     for i in 0..n_decisions {
-        // Clean: não use a source rotulada (role=Label) como feature em dec0,
-        // para que o detector não dispare L6/L7 (0 findings).
-        // Leaked: usa a source rotulada como feature (comportamento original).
-        let features: Vec<String> = if spec.category == CaseCategory::Clean {
-            if i == 0 && n_sources > 1 {
-                // Escolhe um índice diferente de label_idx de forma determinística
-                let alt_idx = if label_idx == 0 { 1 } else { 0 };
-                if alt_idx < n_sources {
-                    vec![format!("s{}", alt_idx)]
-                } else {
-                    vec![]
-                }
-            } else {
-                vec![]
-            }
-        } else if i == 0 {
+        let features: Vec<String> = if i == 0 {
             if n_sources > 0 { vec![format!("s{}", label_idx)] } else { vec![] }
         } else {
             pick_source_excluding(&mut state, n_sources, label_idx)
@@ -775,7 +758,7 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Expected: Clean -> vazio (nenhuma feature referencia a source rotulada).
+    // Expected: Clean -> vazio (source sem role=Label, latest=50 no passado).
     // Vazado -> L1, L3, L6 e L7 (label futura consumida como feature).
     let expected = if spec.category == CaseCategory::Clean {
         vec![]
