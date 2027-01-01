@@ -786,6 +786,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "tlb-detect",
+ "tlb-gen",
  "tlb-refpipes",
 ]
 
@@ -795,6 +796,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tlb-bench",
  "tlb-core",
  "tlb-dataset",
  "tlb-detect",

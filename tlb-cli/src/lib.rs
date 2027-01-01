@@ -3,7 +3,7 @@ pub fn add(left: u64, right: u64) -> u64 {
 }
 
 pub fn usage_line() -> &'static str {
-    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--gateway PATH] [--evidence DIR] [--wasm FILE] [--wasm-function NAME] [--require-protocol] | tlb-cli verify-evidence <DIR>"
+    "Usage: tlb-cli audit <manifest.json> [--out DIR] [--vintages DIR] [--protocol-log FILE] [--gateway PATH] [--evidence DIR] [--wasm FILE] [--wasm-function NAME] [--require-protocol] | tlb-cli benchmark [--out FILE] | tlb-cli verify-evidence <DIR>"
 }
 
 pub fn version_line() -> String {
@@ -25,6 +25,7 @@ mod tests {
         let usage = usage_line();
         for expected in [
             "audit",
+            "benchmark",
             "--out",
             "--vintages",
             "--protocol-log",

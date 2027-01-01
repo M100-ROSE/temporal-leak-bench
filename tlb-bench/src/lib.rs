@@ -1,4 +1,11 @@
 use std::time::Instant;
+use std::process::Command;
+use std::collections::BTreeSet;
+
+use tlb_gen::{
+    CaseCategory, CaseSpec, DetectedCase, EvaluatedCase, ExpectedCase, LeakClass,
+    compute_metrics, generate, run_detector,
+};
 
 pub struct Bench;
 
@@ -116,9 +123,291 @@ pub fn emit_sbom(cargo_lock: &str) -> Result<String, String> {
     Ok(sbom.to_string())
 }
 
+/// Emite um resumo de benchmark completo (JSON) com commit hash, sementes,
+/// métricas por classe com intervalos Wilson, casos difíceis e disclaimer de autoria.
+///
+/// Executa geração de casos e detecção para todas as classes (L1, L2, L3, L5, L6,
+/// L7, L8, L9, L10) em 200 sementes (Clean e Leaked), computa métricas de
+/// classificação via `tlb_gen::compute_metrics` e intervalos Wilson via
+/// `tlb_gen::wilson_interval`.
+pub fn emit_benchmark_summary() -> Result<String, String> {
+    let commit_hash = get_commit_hash().unwrap_or_else(|e| e.to_string());
+    let seeds: u64 = 200;
+
+    let classes = [
+        LeakClass::L1,
+        LeakClass::L2,
+        LeakClass::L3,
+        LeakClass::L5,
+        LeakClass::L6,
+        LeakClass::L7,
+        LeakClass::L8,
+        LeakClass::L9,
+        LeakClass::L10,
+    ];
+
+    let edge_cases: Vec<&str> = vec![
+        "missing vintage chain",
+        "label as feature",
+        "future release_time",
+        "model input availability",
+        "ambiguous conditional operator",
+        "l7 label future availability",
+    ];
+
+    let disclaimer: String = "Este benchmark foi gerado automaticamente a partir do código-fonte do repositório; os resultados não são associados a nenhum autor."
+        .to_string();
+
+    let mut metrics_map = serde_json::Map::new();
+
+    for class in classes {
+        let class_str = class.to_string();
+        let mut all_expected = Vec::new();
+        let mut all_detected = Vec::new();
+        let mut all_cases = Vec::new();
+        // Universo de decisões avaliadas para a classe alvo (para cálculo de tn).
+        let mut all_decision_ids: Vec<String> = Vec::new();
+
+        for category in [CaseCategory::Clean, CaseCategory::Leaked] {
+            for seed in 1u64..=seeds {
+                let spec = CaseSpec::new(seed, category, 4, 3, class);
+                match generate(&spec) {
+                    Ok(case) => {
+                        let detected_tuples = run_detector(&case.manifest);
+                        let detected: Vec<DetectedCase> = detected_tuples
+                            .into_iter()
+                            .map(|(c, d, _)| DetectedCase { class: c, decision_id: d })
+                            .collect();
+
+                        // Filtrar apenas a classe alvo
+                        let filtered_expected: Vec<ExpectedCase> = case.expected
+                            .into_iter()
+                            .filter(|e| e.class == class_str)
+                            .collect();
+
+                        let filtered_detected: Vec<DetectedCase> = detected
+                            .into_iter()
+                            .filter(|d| d.class == class_str)
+                            .collect();
+
+                        for e in filtered_expected {
+                            let class = e.class.clone();
+                            let decision_id = e.decision_id.clone();
+                            all_expected.push(e);
+                            all_cases.push(EvaluatedCase { class, decision_id });
+                        }
+
+                        for d in filtered_detected {
+                            let class = d.class.clone();
+                            let decision_id = d.decision_id.clone();
+                            all_detected.push(d);
+                            all_cases.push(EvaluatedCase { class, decision_id });
+                        }
+
+                        // Toda decisão do caso é avaliada pelo detector para a classe alvo.
+                        for dec in &case.manifest.decisions {
+                            all_decision_ids.push(dec.id.clone());
+                        }
+                    }
+                    Err(_) => {}
+                }
+            }
+        }
+
+        // Conjuntos para cálculo de true negatives.
+        let expected_keys: BTreeSet<(String, Option<String>)> = all_expected.iter()
+            .map(|e| (e.class.clone(), e.decision_id.clone()))
+            .collect();
+        let detected_keys: BTreeSet<(String, Option<String>)> = all_detected.iter()
+            .map(|d| (d.class.clone(), d.decision_id.clone()))
+            .collect();
+
+        // TN: decisões avaliadas para a classe alvo que não estão em expected nem detected.
+        let mut tn = 0usize;
+        for dec in &all_decision_ids {
+            let key = (class_str.clone(), Some(dec.clone()));
+            if !expected_keys.contains(&key) && !detected_keys.contains(&key) {
+                tn += 1;
+            }
+        }
+
+        let class_metrics = compute_metrics(&all_expected, &all_detected, &all_cases);
+
+        let metrics_json = serde_json::json!({
+            "tp": class_metrics.get(&class_str).map(|m| m.tp).unwrap_or(0),
+            "fp": class_metrics.get(&class_str).map(|m| m.fp).unwrap_or(0),
+            "fn": class_metrics.get(&class_str).map(|m| m.fn_).unwrap_or(0),
+            "tn": tn,
+            "precision": class_metrics.get(&class_str).map(|m| m.precision).unwrap_or(0.0),
+            "recall": class_metrics.get(&class_str).map(|m| m.recall).unwrap_or(0.0),
+            "fpr": class_metrics.get(&class_str).map(|m| m.fpr),
+            "fdr": class_metrics.get(&class_str).map(|m| m.false_discovery_rate).unwrap_or(0.0),
+            "wilson": {
+                "precision_low": class_metrics
+                    .get(&class_str)
+                    .map(|m| m.precision_interval.0)
+                    .unwrap_or(0.0),
+                "precision_high": class_metrics
+                    .get(&class_str)
+                    .map(|m| m.precision_interval.1)
+                    .unwrap_or(1.0),
+                "recall_low": class_metrics
+                    .get(&class_str)
+                    .map(|m| m.recall_interval.0)
+                    .unwrap_or(0.0),
+                "recall_high": class_metrics
+                    .get(&class_str)
+                    .map(|m| m.recall_interval.1)
+                    .unwrap_or(1.0),
+            }
+        });
+        metrics_map.insert(class_str, metrics_json);
+    }
+
+    let summary = serde_json::json!({
+        "commit_hash": commit_hash,
+        "seeds": seeds,
+        "metrics": metrics_map,
+        "edge_cases": edge_cases,
+        "disclaimer": disclaimer,
+    });
+
+    Ok(summary.to_string())
+}
+
+fn get_commit_hash() -> Result<String, String> {
+    let output = Command::new("git")
+        .arg("rev-parse")
+        .arg("HEAD")
+        .output()
+        .map_err(|e| format!("Failed to execute git command: {}", e))?;
+
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|e| format!("Failed to parse git output: {}", e))?;
+
+    let commit_hash = stdout.trim().to_string();
+    if commit_hash.is_empty() {
+        // Fallback para hash curto
+        let output = Command::new("git")
+            .arg("rev-parse")
+            .arg("--short")
+            .arg("HEAD")
+            .output()
+            .map_err(|e| format!("Failed to execute git command: {}", e))?;
+
+        let stdout = String::from_utf8(output.stdout)
+            .map_err(|e| format!("Failed to parse git output: {}", e))?;
+
+        let short_hash = stdout.trim();
+        if short_hash.is_empty() {
+            return Err("unknown".to_string());
+        }
+        Ok(short_hash.to_string())
+    } else {
+        Ok(commit_hash)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json;
+
+    #[test]
+    fn emit_benchmark_summary_returns_valid_json() {
+        let result = emit_benchmark_summary();
+        assert!(result.is_ok(), "emit_benchmark_summary should succeed");
+
+        let json_str = result.unwrap();
+        let json_value: serde_json::Value = serde_json::from_str(&json_str).unwrap();
+
+        // Check required fields
+        assert!(json_value.get("commit_hash").is_some(), "commit_hash field missing");
+        assert!(json_value.get("seeds").is_some(), "seeds field missing");
+        assert!(json_value.get("metrics").is_some(), "metrics field missing");
+        assert!(json_value.get("edge_cases").is_some(), "edge_cases field missing");
+        assert!(json_value.get("disclaimer").is_some(), "disclaimer field missing");
+
+        // Check seeds value
+        assert_eq!(json_value["seeds"].as_u64(), Some(200));
+
+        // Check metrics structure is an object
+        let metrics = json_value.get("metrics").unwrap();
+        assert!(metrics.is_object(), "metrics should be an object");
+
+        // Check edge_cases is an array of strings
+        let edge_cases = json_value.get("edge_cases").unwrap();
+        assert!(edge_cases.is_array(), "edge_cases should be an array");
+
+        // Check disclaimer is a non-empty string
+        let disclaimer = json_value.get("disclaimer").unwrap();
+        assert!(disclaimer.is_string(), "disclaimer should be a string");
+        assert!(!disclaimer.as_str().unwrap().is_empty(), "disclaimer should not be empty");
+    }
+
+    #[test]
+    fn emit_benchmark_summary_has_all_class_metrics() {
+        let result = emit_benchmark_summary().unwrap();
+        let json_value: serde_json::Value = serde_json::from_str(&result).unwrap();
+
+        let metrics = json_value.get("metrics").unwrap().as_object().unwrap();
+
+        // All expected classes should be present
+        for class_name in [
+            "l1", "l2", "l3", "l5", "l6", "l7", "l8", "l9", "l10",
+        ] {
+            assert!(
+                metrics.contains_key(class_name),
+                "metrics should contain class {}",
+                class_name
+            );
+
+            let class_metrics = metrics.get(class_name).unwrap();
+            assert!(class_metrics.get("tp").is_some(), "class {} missing tp", class_name);
+            assert!(class_metrics.get("fp").is_some(), "class {} missing fp", class_name);
+            assert!(class_metrics.get("fn").is_some(), "class {} missing fn", class_name);
+            assert!(class_metrics.get("tn").is_some(), "class {} missing tn", class_name);
+            assert!(
+                class_metrics.get("precision").is_some(),
+                "class {} missing precision",
+                class_name
+            );
+            assert!(
+                class_metrics.get("recall").is_some(),
+                "class {} missing recall",
+                class_name
+            );
+            assert!(class_metrics.get("fpr").is_some(), "class {} missing fpr", class_name);
+            assert!(class_metrics.get("fdr").is_some(), "class {} missing fdr", class_name);
+            assert!(
+                class_metrics.get("wilson").is_some(),
+                "class {} missing wilson",
+                class_name
+            );
+
+            let wilson = class_metrics.get("wilson").unwrap();
+            assert!(
+                wilson.get("precision_low").is_some(),
+                "class {} missing wilson.precision_low",
+                class_name
+            );
+            assert!(
+                wilson.get("precision_high").is_some(),
+                "class {} missing wilson.precision_high",
+                class_name
+            );
+            assert!(
+                wilson.get("recall_low").is_some(),
+                "class {} missing wilson.recall_low",
+                class_name
+            );
+            assert!(
+                wilson.get("recall_high").is_some(),
+                "class {} missing wilson.recall_high",
+                class_name
+            );
+        }
+    }
 
     #[test]
     fn emit_sbom_empty_lock() {

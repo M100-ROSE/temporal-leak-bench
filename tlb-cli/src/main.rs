@@ -60,6 +60,58 @@ fn main() {
         }
     }
 
+    if args_len >= 2 && args[1] == "benchmark" {
+        let mut out_file: Option<String> = None;
+        let mut i = 2;
+        let mut into_out = false;
+        while i < args_len {
+            match args[i].as_str() {
+                "--out" => {
+                    if into_out {
+                        eprintln!("Error: duplicate argument '--out'");
+                        process::exit(1);
+                    }
+                    into_out = true;
+                    if i + 1 >= args_len {
+                        eprintln!("Error: '--out' requires a file argument");
+                        process::exit(1);
+                    }
+                    if args[i + 1].is_empty() {
+                        eprintln!("Error: '--out' requires a non-empty argument");
+                        process::exit(1);
+                    }
+                    out_file = Some(args[i + 1].clone());
+                    i += 2;
+                }
+                other => {
+                    eprintln!("Error: unknown argument '{}'", other);
+                    process::exit(1);
+                }
+            }
+        }
+        match tlb_bench::emit_benchmark_summary() {
+            Ok(summary_json) => {
+                match &out_file {
+                    Some(path) => {
+                        if let Err(e) = std::fs::write(path, &summary_json) {
+                            eprintln!("Failed to save benchmark summary to '{}': {}", path, e);
+                            process::exit(1);
+                        }
+                        println!("Benchmark summary saved to {}", path);
+                    }
+                    None => {
+                        println!("{}", summary_json);
+                    }
+                }
+                process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("Benchmark failed: {}", e);
+                process::exit(1);
+            }
+        }
+    }
+
     if args_len >= 2 && args[1] == "verify-evidence" {
         if args_len != 3 || args[2].is_empty() {
             eprintln!("{}", tlb_cli::usage_line());
