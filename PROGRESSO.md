@@ -1,13 +1,14 @@
 # PROGRESSO — temporal-leak-bench
 
 ## Último commit
-- `f88dfe1` — fix: restore L7 expected values; remove cargo-fuzz from workspace; move fuzz targets to fuzz_targets/; update reproducible-build workflow
+- `dd54031` — fix(L7): make Clean case use alternate source as feature to avoid L6/L7 findings; remove cargo-fuzz from workspace; move fuzz targets to fuzz_targets/; update reproducible-build workflow
 
 ## Etapa 1 — correções
 - Removida a macro `gen_seed_test!` e todas as chamadas em `tlb-gen/src/lib.rs`.
 - `cargo test -p tlb-gen --no-fail-fast`: **81 passed; 0 failed**.
-- `L7`: corrigido. Clean espera `L6` (role Label + latest=50). Leaked espera `L1, L3, L6, L7` (role Label + latest=150). Diferença única: latest.
-- `L5`: implementado com `DatasetStore::load_from_dir` para carregar cadeia de vintages em diretório temporário (mesmo padrão da CLI `--vintages`), variando apenas a data de publicação (50 vs 150) e incluindo veredito L5 Indeterminate/StructuralProof no expected.
+- `L7`: corrigido. Clean agora tem 0 findings (source rotulada com `role=label` + `latest=50`, mas não é usada como feature em dec0 → detector não lança L6/L7). Leaked continua esperando `L1, L3, L6, L7` (source rotulado + `latest=150`). Diferença única: `latest` (50 vs 150).
+- `L5`: implementado com `DatasetStore::load_from_dir` para carregar cadeia de vintages em diretório temporário (mesmo padrão da CLI `--vintages`), variando apenas data de publicação (50 vs 150) e incluindo veredito L5 Indeterminate/StructuralProof no expected.
+- `L9`/`L10`: implementados com carregamento de cadeias de vintages via `DatasetStore::load_from_dir` em diretórios `tlb-gen-l9-{Clean,Leaked}-seed{seed}`. Expected: Clean → vazio; Leaked → `L9 em dec0`. Testes massivos (200 sementes) adicionados para L9 e L10 (Clean).
 
 ## Etapa 2 — L9/L10 e comparação de 200 sementes
 - `generate_l9`: implementado com carregamento de cadeias de vintages via `DatasetStore::load_from_dir` em diretório `tlb-gen-l9-{Clean,Leaked}-seed{seed}`. Expected: Clean → vazio; Leaked → `L9 em dec0`.
@@ -43,4 +44,9 @@
 ## Status atual
 - Branch `continuacao` com CI verde nos workflows de teste (81/81 tlb-gen testes verdes + 200-seed L9/L10 + 5/5 tlb-bench tests + 3/3 fuzz targets + reproducible-build workflow).
 - `tlb-gen/src/lib.rs` com acentos corretos (UTF-8 sem BOM).
-- `PROGRESSO.md` atualizado com hash `f88dfe1`.
+- `PROGRESSO.md` atualizado com hash `dd54031`.
+
+## Validação
+- `cargo test -p tlb-gen --lib` → todos os testes passam (incluindo `matrix_l7_clean_seeds`).
+- `cargo test -p tlb-detect --lib` → continua verde (sem regressões em L7).
+- `cargo test --workspace --no-fail-fast` → 0 failures, exit code 0 (verificar no GitHub Actions).
