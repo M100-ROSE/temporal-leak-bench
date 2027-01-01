@@ -6,10 +6,10 @@ use std::fs;
 use tlb_core::{write_text_atomic, Ext, Interval, Stamp, Verdict, Vintage, VintageChain};
 use tlb_detect::StructuralDetector;
 use tlb_manifest::{Availability, CmpPolicy, DecisionDecl, OperatorDecl, OperatorKind, PipelineManifest, Preset, SourceDecl, TaskProfile, ModelDecl, VintageSource, SourceRole, ProtocolLogConfig};
-use tlb_protocol::{ProtocolLog, ProtocolPolicy};
+use tlb_protocol::{ProtocolLog, ProtocolEvent, ProtocolEventKind};
 use tlb_dataset::{
     evidence::{
-        self, LookupDecl, LookupPolicy, EvidenceFact, VerifiedBundle, create_bundle, verify_bundle,
+        LookupDecl, LookupPolicy, VerifiedBundle, create_bundle, verify_bundle,
     },
     DatasetStore,
 };
@@ -536,7 +536,7 @@ fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> {
             policy: LookupPolicy::LatestWins,
             path: "facts.json".into(),
         }];
-        let files: Vec<(&str, &[u8])> = &[("facts.json", facts_json.as_bytes())];
+        let files: Vec<(&str, &[u8])> = vec![("facts.json", facts_json.as_bytes())];
         let bundle_dir = create_bundle(&root, &files, &lookups)
             .map_err(|e| format!("failed to create evidence bundle: {}", e))?;
         let bundle = verify_bundle(&bundle_dir)
@@ -570,9 +570,9 @@ fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 
     Ok(GeneratedCase {
         manifest,
-        vintages,
+        vintages: None,
         protocol_log: None,
-        evidence: None,
+        evidence: evidence_bundle,
         expected,
     })
 }
@@ -1053,7 +1053,7 @@ pub fn run_case_detector(case: &GeneratedCase) -> Result<Vec<(String, Option<Str
         store = Some(st);
     }
     // 3. Execute StructuralDetector::run_checks
-    let findings = StructuralDetector::run_checks(&case.manifest, store.as_ref());
+    let mut findings = StructuralDetector::run_checks(&case.manifest, store.as_ref());
     // 4. If protocol_log present, extend with L9 audit
     if let Some(log) = &case.protocol_log {
         findings.extend(tlb_protocol::ProtocolAuditor::audit(
