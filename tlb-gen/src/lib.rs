@@ -746,7 +746,22 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     manifest.sources[label_idx].availability.latest = Some(Stamp::new(latest_val));
 
     for i in 0..n_decisions {
-        let features: Vec<String> = if i == 0 {
+        // Clean: não use a source rotulada (role=Label) como feature em dec0,
+        // para que o detector não dispare L6/L7 (0 findings).
+        // Leaked: usa a source rotulada como feature (comportamento original).
+        let features: Vec<String> = if spec.category == CaseCategory::Clean {
+            if i == 0 && n_sources > 1 {
+                // Escolhe um índice diferente de label_idx de forma determinística
+                let alt_idx = if label_idx == 0 { 1 } else { 0 };
+                if alt_idx < n_sources {
+                    vec![format!("s{}", alt_idx)]
+                } else {
+                    vec![]
+                }
+            } else {
+                vec![]
+            }
+        } else if i == 0 {
             if n_sources > 0 { vec![format!("s{}", label_idx)] } else { vec![] }
         } else {
             pick_source_excluding(&mut state, n_sources, label_idx)
@@ -760,12 +775,10 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         });
     }
 
-    // Expected: Clean -> L6 (label como feature, disponível em 50 antes da decisão).
+    // Expected: Clean -> vazio (nenhuma feature referencia a source rotulada).
     // Vazado -> L1, L3, L6 e L7 (label futura consumida como feature).
     let expected = if spec.category == CaseCategory::Clean {
-        vec![
-            ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()) },
-        ]
+        vec![]
     } else {
         vec![
             ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()) },
@@ -1586,25 +1599,14 @@ mod tests {
 
     #[test]
     fn all_classes_clean_no_findings() {
-        // Todas as classes implementadas devem ser limpas sem findings na categoria Clean,
-        // EXCETO L7: com role Label e latest=50, o detector espera L6 em dec0.
+        // Todas as classes implementadas devem ser limpas sem findings na categoria Clean.
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             for seed in 1u64..=10 {
                 let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
                 let case = generate(&spec).unwrap();
                 let findings = run_detector(&case.manifest);
-                if target == LeakClass::L7 {
-                    // L7 Clean: source com role Label e latest=50 -> detector retorna L6 em dec0
-                    assert_eq!(findings.len(), 1,
-                        "L7 Clean should have exactly 1 finding (L6 in dec0) for seed {}", seed);
-                    assert_eq!(findings[0].0, "L6",
-                        "L7 Clean finding should be L6, got {}", findings[0].0);
-                    assert_eq!(findings[0].1, Some("dec0".to_string()),
-                        "L7 Clean finding should be in dec0, got {:?}", findings[0].1);
-                } else {
-                    assert_eq!(findings, vec![],
-                        "clean case should have no findings for {:?} seed {}", target, seed);
-                }
+                assert_eq!(findings, vec![],
+                    "clean case should have no findings for {:?} seed {}", target, seed);
             }
         }
     }
@@ -1637,8 +1639,7 @@ mod tests {
 
     #[test]
     fn all_classes_clean_detector_matches_expected() {
-        // Para cada classe na categoria Clean, o detector deve encontrar exatamente o expected.
-        // Para L7, o expected é L6 em dec0 (role Label + latest=50); as demais classes esperam vazio.
+        // Para cada classe na categoria Clean, o detector deve encontrar exatamente o expected (vazio).
         for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
             for seed in 1u64..=10 {
                 let result = compare_expected_vs_detected(target, CaseCategory::Clean, seed);
