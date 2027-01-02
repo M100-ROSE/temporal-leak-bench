@@ -530,21 +530,44 @@ version = "0.10.8""#;
 
         // L8: tp=600, tn=600
         let l8 = metrics.get("l8").unwrap();
-        assert_eq!(l8.get("tp"), Some(&600), "L8 tp should be 600");
-        assert_eq!(l8.get("tn"), Some(&600), "L8 tn should be 600");
+        eprintln!(
+            "L8: tp={} fp={} fn={} tn={}",
+            l8.get("tp").and_then(|v| v.as_u64()).unwrap_or(0),
+            l8.get("fp").and_then(|v| v.as_u64()).unwrap_or(0),
+            l8.get("fn").and_then(|v| v.as_u64()).unwrap_or(0),
+            l8.get("tn").and_then(|v| v.as_u64()).unwrap_or(0)
+        );
+        assert_eq!(
+            l8.get("tp").and_then(|v| v.as_u64()),
+            Some(600),
+            "L8 tp should be 600"
+        );
+        assert_eq!(
+            l8.get("tn").and_then(|v| v.as_u64()),
+            Some(600),
+            "L8 tn should be 600"
+        );
 
         // Other classes: tp=200, tn=1000
         for class_name in ["l1", "l2", "l3", "l5", "l6", "l7", "l9", "l10"] {
             let m = metrics.get(class_name).unwrap();
+            eprintln!(
+                "{}: tp={} fp={} fn={} tn={}",
+                class_name,
+                m.get("tp").and_then(|v| v.as_u64()).unwrap_or(0),
+                m.get("fp").and_then(|v| v.as_u64()).unwrap_or(0),
+                m.get("fn").and_then(|v| v.as_u64()).unwrap_or(0),
+                m.get("tn").and_then(|v| v.as_u64()).unwrap_or(0)
+            );
             assert_eq!(
-                m.get("tp"),
-                Some(&200),
+                m.get("tp").and_then(|v| v.as_u64()),
+                Some(200),
                 "Class {} tp should be 200",
                 class_name
             );
             assert_eq!(
-                m.get("tn"),
-                Some(&1000),
+                m.get("tn").and_then(|v| v.as_u64()),
+                Some(1000),
                 "Class {} tn should be 1000",
                 class_name
             );
