@@ -21,6 +21,7 @@ jobs:
       CARGO_HOME: /home/runner/.cargo
       # Remap build paths to fixed prefix to eliminate absolute paths in debug info
       RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}/build-a=/src --remap-path-prefix=${{ github.workspace }}/build-b=/src --remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+      CARGO_INCREMENTAL: "0"
 
     steps:
       - name: Checkout repository (build A)
@@ -106,6 +107,7 @@ jobs:
       SOURCE_DATE_EPOCH: 1735689600
       CARGO_HOME: /home/runner/.cargo
       RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+      CARGO_INCREMENTAL: "0"
 
     steps:
       - name: Checkout repository
