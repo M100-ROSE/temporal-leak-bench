@@ -2,7 +2,10 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::time::Instant;
 
-use tlb_gen::{generate, run_case_detector, CaseCategory, CaseSpec, LeakClass};
+use tlb_gen::{
+    compute_metrics, generate, run_case_detector, CaseCategory, CaseSpec, DetectedCase,
+    EvaluatedCase, ExpectedCase, LeakClass,
+};
 
 pub struct Bench;
 
@@ -520,5 +523,63 @@ version = "0.10.8""#;
         assert_eq!(sbom["schema"].as_str(), Some("cargo-lock-v1"));
         let pkgs = sbom["packages"].as_array().unwrap();
         assert_eq!(pkgs.len(), 3);
+    }
+
+    #[test]
+    fn benchmark_l8_tp_tn_and_other_classes_expected_values() {
+        let result = emit_benchmark_summary().unwrap();
+        let json_value: serde_json::Value = serde_json::from_str(&result).unwrap();
+        let metrics = json_value.get("metrics").unwrap().as_object().unwrap();
+
+        // L8: tp=600, tn=600
+        let l8 = metrics.get("l8").unwrap();
+        assert_eq!(l8.get("tp"), Some(&600), "L8 tp should be 600");
+        assert_eq!(l8.get("tn"), Some(&600), "L8 tn should be 600");
+
+        // Other classes: tp=200, tn=1000
+        for class_name in ["l1", "l2", "l3", "l5", "l6", "l7", "l9", "l10"] {
+            let m = metrics.get(class_name).unwrap();
+            assert_eq!(
+                m.get("tp"),
+                Some(&200),
+                "Class {} tp should be 200",
+                class_name
+            );
+            assert_eq!(
+                m.get("tn"),
+                Some(&1000),
+                "Class {} tn should be 1000",
+                class_name
+            );
+        }
+    }
+
+    #[test]
+    fn benchmark_cross_category_fp_counting() {
+        // Expected finding in Leaked category (e.g., L2, dec0).
+        let expected = vec![ExpectedCase {
+            class: "L2".into(),
+            decision_id: Some("dec0".into()),
+            verdict: None,
+        }];
+
+        // Same class and decision found in a CLEAN case → should count as false positive (fp).
+        let detected: Vec<DetectedCase> = vec![DetectedCase {
+            class: "L2".into(),
+            decision_id: Some("dec0".into()),
+            seed: 42u64,
+            category: "Clean",
+        }];
+
+        let cases = vec![EvaluatedCase {
+            class: "L2".into(),
+            decision_id: Some("dec0".into()),
+        }];
+
+        let metrics = compute_metrics(&expected, &detected, &cases);
+        let l2 = metrics.get("L2").expect("L2 present");
+        // The clean case adds an extra detection (dec0) that does NOT appear in expected (which belongs to Leaked),
+        // so it must contribute to fp.
+        assert_eq!(l2.fp, 1, "Extra finding in clean case with same class+decision as leaked expected should count as fp");
     }
 }
