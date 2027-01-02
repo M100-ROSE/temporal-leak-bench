@@ -521,14 +521,19 @@ fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> {
 
     let source_id = format!("s{}", target_idx);
 
-    let evidence_bundle: Option<VerifiedBundle> = if matches!(spec.category, CaseCategory::Leaked) {
+    let release_time = if spec.category == CaseCategory::Clean {
+        SOURCE_LATEST_PAST_BASE
+    } else {
+        SOURCE_LATEST_FUTURE
+    };
+    let evidence_bundle: Option<VerifiedBundle> = {
         let root = env::temp_dir()
             .join(format!("tlb-gen-l10-{:?}-seed{}-s{}-d{}", spec.category, spec.seed, spec.sources, spec.decisions));
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&root).map_err(|e| format!("failed to create temp dir: {}", e))?;
-        // facts: release_time 150 for Leaked (after decision deadline 100)
-        let facts_json = r#"[{"release_time": 150, "value": "v1"}]"#;
-        fs::write(root.join("facts.json"), facts_json)
+        // facts: release_time 50 for Clean (before deadline 100), 150 for Leaked (after).
+        let facts_json = format!(r#"[{{"release_time": {}, "value": "v1"}}]"#, release_time);
+        fs::write(root.join("facts.json"), facts_json.as_bytes())
             .map_err(|e| format!("failed to write facts.json: {}", e))?;
         let lookups = vec![LookupDecl {
             id: "lookup_0".into(),
@@ -542,8 +547,6 @@ fn generate_l10(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         let bundle = verify_bundle(&bundle_dir)
             .map_err(|e| format!("failed to verify evidence bundle: {}", e))?;
         Some(bundle)
-    } else {
-        None
     };
 
     for i in 0..n_decisions {
@@ -702,8 +705,8 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     // Diferença única entre Clean e Leaked: no Leaked a fonte alvo é Label
     // e tem latest=150 (futuro). No Clean a mesma fonte tem role=None e
     // latest=50 (passado), e as features continuam idênticas.
+    manifest.sources[label_idx].role = Some(SourceRole::Label);
     if matches!(spec.category, CaseCategory::Leaked) {
-        manifest.sources[label_idx].role = Some(SourceRole::Label);
         manifest.sources[label_idx].availability.latest = Some(Stamp::new(SOURCE_LATEST_FUTURE));
     }
 
@@ -725,7 +728,7 @@ fn generate_l7(spec: &CaseSpec) -> Result<GeneratedCase, String> {
     // Expected: Clean -> vazio (source sem role=Label, latest=50 no passado).
     // Vazado -> L1, L3, L6 e L7 (label futura consumida como feature).
     let expected = if spec.category == CaseCategory::Clean {
-        vec![]
+        vec![ExpectedCase { class: "L6".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) }]
     } else {
         vec![
             ExpectedCase { class: "L1".into(), decision_id: Some("dec0".into()), verdict: Some(Verdict::Violation) },
@@ -1577,7 +1580,7 @@ mod tests {
     #[test]
     fn all_classes_clean_no_findings() {
         // Todas as classes implementadas devem ser limpas sem findings na categoria Clean.
-        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L7, LeakClass::L8] {
+        for target in [LeakClass::L1, LeakClass::L2, LeakClass::L3, LeakClass::L5, LeakClass::L6, LeakClass::L8] {
             for seed in 1u64..=10 {
                 let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
                 let case = generate(&spec).unwrap();
@@ -1585,6 +1588,19 @@ mod tests {
                 assert_eq!(findings, vec![],
                     "clean case should have no findings for {:?} seed {}", target, seed);
             }
+        }
+        // L7 Clean declara role=Label com latest=50 (passado); o rotulo usado
+        // como feature em dec0 produz apenas L6 (nao ha vazamento temporal).
+        for seed in 1u64..=10 {
+            let spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, LeakClass::L7);
+            let case = generate(&spec).unwrap();
+            let findings = run_case_detector(&case).expect("detector error");
+            assert_eq!(
+                findings,
+                vec![("L6".to_string(), Some("dec0".to_string()), Verdict::Violation)],
+                "L7 clean should produce only L6 for seed {}",
+                seed
+            );
         }
     }
 
@@ -1905,6 +1921,204 @@ mod tests {
         }
     }
 
+    fn normalized_temp_path(path: &str) -> String {
+        path.replace("Clean", "<CAT>").replace("Leaked", "<CAT>")
+    }
+
+    fn canonical_case_inputs(case: &GeneratedCase) -> serde_json::Value {
+        let mut value = serde_json::to_value(&case.manifest).expect("manifest serializes");
+
+        if let Some(vintages) = value.get_mut("vintages").and_then(|v| v.as_array_mut()) {
+            for vintage in vintages {
+                if let Some(path) = vintage.get("path").and_then(|p| p.as_str()) {
+                    let normalized = normalized_temp_path(path);
+                    vintage["path"] = serde_json::Value::String(normalized);
+                }
+            }
+        }
+        if let Some(protocol_config) = value.get_mut("protocol_log") {
+            if let Some(path) = protocol_config.get("path").and_then(|p| p.as_str()) {
+                let normalized = normalized_temp_path(path);
+                protocol_config["path"] = serde_json::Value::String(normalized);
+            }
+        }
+
+        let mut vintage_revisions = Vec::new();
+        if let Some(vintages) = &case.manifest.vintages {
+            for vintage in vintages {
+                let revisions = DatasetStore::load_from_dir(&vintage.path)
+                    .ok()
+                    .and_then(|store| store.get_chain(&vintage.id).cloned())
+                    .and_then(|chain| serde_json::to_value(chain.revisions().to_vec()).ok())
+                    .unwrap_or(serde_json::Value::Null);
+                vintage_revisions.push(serde_json::json!({
+                    "id": vintage.id,
+                    "revisions": revisions,
+                }));
+            }
+        }
+        value["vintage_revisions"] = serde_json::Value::Array(vintage_revisions);
+
+        let mut evidence_lookups = Vec::new();
+        if let Some(bundle) = &case.evidence {
+            let mut features = BTreeSet::new();
+            for decision in &case.manifest.decisions {
+                for feature in &decision.features {
+                    features.insert(feature.clone());
+                }
+            }
+            for feature in features {
+                for lookup in bundle.evidence.lookups_for(&feature) {
+                    let facts: Vec<serde_json::Value> = lookup
+                        .facts
+                        .iter()
+                        .map(|fact| {
+                            serde_json::json!({
+                                "release_time": fact.release_time,
+                                "value": fact.value,
+                            })
+                        })
+                        .collect();
+                    evidence_lookups.push(serde_json::json!({
+                        "id": lookup.id,
+                        "feature": lookup.feature,
+                        "policy": lookup.policy,
+                        "path": lookup.path,
+                        "facts": facts,
+                    }));
+                }
+            }
+        }
+        value["evidence_lookups"] = serde_json::Value::Array(evidence_lookups);
+
+        let protocol_events: Vec<serde_json::Value> = case
+            .protocol_log
+            .as_ref()
+            .map(|log| {
+                log.events
+                    .iter()
+                    .map(|event| {
+                        serde_json::json!({
+                            "id": event.id,
+                            "kind": event.kind,
+                            "at": event.at,
+                            "subject": event.subject,
+                            "note": event.note,
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        value["protocol_events"] = serde_json::Value::Array(protocol_events);
+
+        value
+    }
+
+    fn collect_diff_paths(
+        a: &serde_json::Value,
+        b: &serde_json::Value,
+        prefix: &str,
+        out: &mut Vec<String>,
+    ) {
+        match (a, b) {
+            (serde_json::Value::Object(ma), serde_json::Value::Object(mb)) => {
+                let mut keys: BTreeSet<&String> = ma.keys().collect();
+                keys.extend(mb.keys());
+                for key in keys {
+                    let child = if prefix.is_empty() {
+                        key.clone()
+                    } else {
+                        format!("{}.{}", prefix, key)
+                    };
+                    match (ma.get(key), mb.get(key)) {
+                        (Some(x), Some(y)) => collect_diff_paths(x, y, &child, out),
+                        _ => out.push(child),
+                    }
+                }
+            }
+            (serde_json::Value::Array(xa), serde_json::Value::Array(xb)) => {
+                if xa.len() != xb.len() {
+                    out.push(format!("{}.len", prefix));
+                    return;
+                }
+                for (i, (x, y)) in xa.iter().zip(xb.iter()).enumerate() {
+                    collect_diff_paths(x, y, &format!("{}[{}]", prefix, i), out);
+                }
+            }
+            _ => {
+                if a != b {
+                    out.push(prefix.to_string());
+                }
+            }
+        }
+    }
+
+    fn diff_path_allowed(target: LeakClass, path: &str) -> bool {
+        match target {
+            LeakClass::L1 | LeakClass::L3 | LeakClass::L7 | LeakClass::L8 => {
+                path.starts_with("sources[") && path.ends_with(".availability.latest")
+            }
+            LeakClass::L2 => {
+                path.starts_with("models[")
+                    && (path.ends_with(".fit_completion") || path.ends_with(".deployed"))
+            }
+            LeakClass::L5 => {
+                path.starts_with("vintage_revisions[") && path.ends_with(".release_time")
+            }
+            LeakClass::L6 => path.starts_with("sources[") && path.ends_with(".role"),
+            LeakClass::L9 => path.starts_with("protocol_events[") && path.ends_with(".at"),
+            LeakClass::L10 => {
+                path.starts_with("evidence_lookups[") && path.ends_with(".release_time")
+            }
+        }
+    }
+
+    #[test]
+    fn minimal_pair_changes_exactly_one_thing_for_all_classes() {
+        let classes = [
+            LeakClass::L1,
+            LeakClass::L2,
+            LeakClass::L3,
+            LeakClass::L5,
+            LeakClass::L6,
+            LeakClass::L7,
+            LeakClass::L8,
+            LeakClass::L9,
+            LeakClass::L10,
+        ];
+        for target in classes {
+            for seed in 1u64..=10 {
+                let clean_spec = CaseSpec::new(seed, CaseCategory::Clean, 4, 3, target);
+                let leaked_spec = CaseSpec::new(seed, CaseCategory::Leaked, 4, 3, target);
+                let clean = generate(&clean_spec).expect("generate clean");
+                let leaked = generate(&leaked_spec).expect("generate leaked");
+
+                let clean_inputs = canonical_case_inputs(&clean);
+                let leaked_inputs = canonical_case_inputs(&leaked);
+
+                let mut diffs = Vec::new();
+                collect_diff_paths(&clean_inputs, &leaked_inputs, "", &mut diffs);
+
+                assert!(
+                    !diffs.is_empty(),
+                    "minimal pair for {:?} seed {} must differ at least once",
+                    target,
+                    seed
+                );
+                for path in &diffs {
+                    assert!(
+                        diff_path_allowed(target, path),
+                        "class {:?} seed {} changed more than one thing; unexpected diff '{}' (all diffs: {:?})",
+                        target,
+                        seed,
+                        path,
+                        diffs
+                    );
+                }
+            }
+        }
+    }
+
 }
 
 // ===== MATRIZ COMPLETA: todas as classes Ã— categorias Ã— seeds (120 testes) =====
@@ -2037,7 +2251,11 @@ fn matrix_l7_clean_seeds() {
         assert!(result.is_ok(), "L7 Clean seed {} should succeed", seed);
         let case = result.unwrap();
         let findings = run_detector(&case.manifest);
-        assert_eq!(findings.len(), 0, "L7 Clean seed {} should have no findings", seed);
+        assert_eq!(
+            findings,
+            vec![("L6".to_string(), Some("dec0".to_string()), Verdict::Violation)],
+            "L7 Clean seed {} should produce only L6", seed
+        );
     }
 }
 
