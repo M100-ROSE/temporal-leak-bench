@@ -2,9 +2,9 @@ name: Reproducible Build
 
 on:
   push:
-    branches: [master, continuacao]
+    branches: [main, continuacao]
   pull_request:
-    branches: [master, continuacao]
+    branches: [main, continuacao]
 
 permissions:
   contents: read

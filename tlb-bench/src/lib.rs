@@ -156,7 +156,7 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
         "l7 label future availability",
     ];
 
-    let disclaimer: String = "Este benchmark foi gerado automaticamente a partir do código-fonte do repositório; os resultados não são associados a nenhum autor."
+    let disclaimer: String = "gerador e detectores têm o mesmo autor; acertar todos os casos não prova que o auditor funciona em sistemas reais"
         .to_string();
 
     let mut metrics_map = serde_json::Map::new();
@@ -282,7 +282,6 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
         "metrics": metrics_map,
         "edge_cases": edge_cases,
         "disclaimer": disclaimer,
-        "warning": "gerador e detectores têm o mesmo autor; acertar todos os casos não prova que o auditor funciona em sistemas reais",
     });
 
     Ok(summary.to_string())

@@ -978,9 +978,18 @@ fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         deployed: Some(Stamp::new(SOURCE_LATEST_PAST_BASE)),
     });
 
+    // Use distinct decision ID prefixes for Clean vs Leaked to avoid
+    // collisions in benchmark tn computation (Clean decisions should count
+    // as true negatives when they don't match expected keys from Leaked).
+    let id_prefix = if matches!(spec.category, CaseCategory::Clean) {
+        "dec_clean"
+    } else {
+        "dec"
+    };
+
     for i in 0..n_decisions {
         manifest.decisions.push(DecisionDecl {
-            id: format!("dec{}", i),
+            id: format!("{}{}", id_prefix, i),
             time: Stamp::new(DECISION_TIME),
             feature_cutoff: Some(Stamp::new(DECISION_TIME)),
             features: vec![],

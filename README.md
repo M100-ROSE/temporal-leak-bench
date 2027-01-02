@@ -407,8 +407,12 @@ detectadas).
 | L9 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
 | L10 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
 
-Aviso: o benchmark é automático e usa o próprio código-fonte do repositório
-como gerador e detectores; não provaria nada sobre sistemas reais.
+Observação: o benchmark é sintético – ele usa o próprio código-fonte do
+repositório como gerador e detectores; não prova nada sobre sistemas reais e
+não possui revisão externa.
+
+O build reproduzível compara binários após aplicar `strip --strip-all` nas duas
+direções (`build-a` / `build-b`) antes da comparação de hashes SHA-256.
 
 Limites aplicados no repositório:
 

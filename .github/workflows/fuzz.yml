@@ -1,0 +1,52 @@
+name: Fuzz Targets
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [continuacao]
+
+jobs:
+  fuzz-run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+
+    env:
+      CARGO_INCREMENTAL: "0"
+      RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly for cargo-fuzz)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, llvm-tools-preview
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-fuzz-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-fuzz-cargo-
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Build and run fuzz target manifest
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+        run: cargo fuzz run fuzz_target_manifest -- -max_total_time=600
+
+      - name: Build and run fuzz target protocol_log
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+        run: cargo fuzz run fuzz_target_protocol_log -- -max_total_time=600
+
+      - name: Build and run fuzz target evidence
+        env:
+          RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+        run: cargo fuzz run fuzz_target_evidence -- -max_total_time=600

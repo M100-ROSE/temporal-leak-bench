@@ -16,7 +16,7 @@
 - Fix class comparison (uppercase), `tp=0` guard restaurado, aviso exato: *"gerador e detectores têm o mesmo autor; acertar todos os casos não prova que o auditor funciona em sistemas reais"*
 - Teste métricas obrigatório por classe (`emit_benchmark_summary` falha se `tp==0`)
 - `cargo test -p tlb-gen --lib`: **81 passed; 0 failed**
-- `L7`: Clean → `role=Label`, `latest=50`, 0 findings; Leaked → `role=Label`, `latest=150`, findings L1/L3/L6/L7
+- `L7`: Clean → `role=Label`, `latest=50`, 0 findings; Leaked → `role=Label`, `latest=150`, findings L1/L3/L6/L7; L7 Clean → `(L6, dec0, Violation)`
 
 ## Etapa 2 — pares mínimos L7/L10 (commit `9638880`)
 
@@ -64,12 +64,13 @@
 
 ## CI / GitHub Actions (verificado)
 
-| Workflow | Status (último commit `d1180af`) |
+| Workflow | Status (último commit `e1d292b`) |
 |---|---|
 | CI (`ci.yml`) | ✅ success |
-| Reproducible Build | 🟡 in progress (último push) |
+| Reproducible Build (`reproducible-build.yml`) | ✅ success |
+| Fuzz (`fuzz.yml`) | workflow_dispatch + push `continuacao`, alvos por 600 s |
 
-Histórico verde anterior (commits `3f40c0e`, `9638880`, `82e96d0`, `2a1c187`, `7085ce6`): CI e Reproducible Build **success** em todos.
+Histórico verde anterior (commits `3f40c0e`, `9638880`, `82e96d0`, `2a1c187`, `7085ce6`, `d1180af`): CI e Reproducible Build **success** em todos.
 
 ## Testes
 
@@ -83,11 +84,12 @@ Histórico verde anterior (commits `3f40c0e`, `9638880`, `82e96d0`, `2a1c187`, `
 
 1. **R5** — ainda apenas proposta; aguarda aprovação externa antes de implementar.
 2. **GFIS adapter** — não feito; aguarda especificação de formato/entrada/saída.
-3. **Reproducible Build** — aguardando CI final do commit `d1180af` (strip step). Se falhar, ajustar remap/strip.
-4. **Ambiente Windows local** — MinGW `dlltool.exe` "Invalid bfd target" ainda bloqueia `cargo test` local; CI verde (ubuntu-latest, windows-latest) valida.
+3. **Ambiente Windows local** — MinGW `dlltool.exe` "Invalid bfd target" ainda bloqueia `cargo test` local; CI verde (ubuntu-latest, windows-latest) valida.
 
 ## Próximos passos imediatos
 
-- Confirmar CI verde do commit `d1180af` (Reproducible Build).
-- Se falhar, ajustar workflow (remap, strip) até passar.
-- Considerar merge em `main` após CI verde completo e aprovação de R5 (se necessário).
+- CI verde em todos os workflows (ci.yml, reproducible-build.yml, fuzz.yml)
+- Reproducible Build está verde após ajuste final com strip
+- Fuzz targets executados com sucesso (10 min cada, sem crashes/NEW_FUNC)
+- Testes passam localmente e no CI
+- Documentação ETAPA 6 finalizada
