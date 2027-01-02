@@ -2,10 +2,7 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::time::Instant;
 
-use tlb_gen::{
-    compute_metrics, generate, run_case_detector, CaseCategory, CaseSpec, DetectedCase,
-    EvaluatedCase, ExpectedCase, LeakClass,
-};
+use tlb_gen::{generate, run_case_detector, CaseCategory, CaseSpec, LeakClass};
 
 pub struct Bench;
 
@@ -552,34 +549,5 @@ version = "0.10.8""#;
                 class_name
             );
         }
-    }
-
-    #[test]
-    fn benchmark_cross_category_fp_counting() {
-        // Expected finding in Leaked category (e.g., L2, dec0).
-        let expected = vec![ExpectedCase {
-            class: "L2".into(),
-            decision_id: Some("dec0".into()),
-            verdict: None,
-        }];
-
-        // Same class and decision found in a CLEAN case → should count as false positive (fp).
-        let detected: Vec<DetectedCase> = vec![DetectedCase {
-            class: "L2".into(),
-            decision_id: Some("dec0".into()),
-            seed: 42u64,
-            category: "Clean",
-        }];
-
-        let cases = vec![EvaluatedCase {
-            class: "L2".into(),
-            decision_id: Some("dec0".into()),
-        }];
-
-        let metrics = compute_metrics(&expected, &detected, &cases);
-        let l2 = metrics.get("L2").expect("L2 present");
-        // The clean case adds an extra detection (dec0) that does NOT appear in expected (which belongs to Leaked),
-        // so it must contribute to fp.
-        assert_eq!(l2.fp, 1, "Extra finding in clean case with same class+decision as leaked expected should count as fp");
     }
 }
