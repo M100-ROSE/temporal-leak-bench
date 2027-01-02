@@ -2119,6 +2119,165 @@ mod tests {
         }
     }
 
+    fn boundary_manifest(latest: Option<i128>, policy: CmpPolicy) -> PipelineManifest {
+        PipelineManifest {
+            schema_version: 1,
+            task: TaskProfile {
+                preset: Preset::HistoricalReplay,
+                comparison: policy,
+            },
+            sources: vec![SourceDecl {
+                id: "s0".into(),
+                role: None,
+                value: None,
+                availability: Availability {
+                    earliest: Some(Stamp::new(0)),
+                    latest: latest.map(Stamp::new),
+                },
+            }],
+            operators: vec![],
+            models: vec![],
+            decisions: vec![DecisionDecl {
+                id: "dec0".into(),
+                time: Stamp::new(DECISION_TIME),
+                feature_cutoff: None,
+                features: vec!["s0".into()],
+                model: None,
+            }],
+            vintages: None,
+            protocol_log: None,
+            order_by: None,
+            label_availability: None,
+        }
+    }
+
+    fn chain_boundary_manifest(latest: Option<i128>, policy: CmpPolicy) -> PipelineManifest {
+        let mut manifest = boundary_manifest(latest, policy);
+        manifest.operators = vec![
+            OperatorDecl {
+                id: "op1".into(),
+                kind: OperatorKind::Derive,
+                inputs: vec!["s0".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            },
+            OperatorDecl {
+                id: "op2".into(),
+                kind: OperatorKind::Derive,
+                inputs: vec!["op1".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            },
+            OperatorDecl {
+                id: "op3".into(),
+                kind: OperatorKind::Derive,
+                inputs: vec!["op2".into()],
+                max_delay_seconds: 0,
+                closed_at: None,
+                lateness: None,
+                branches: None,
+            },
+        ];
+        manifest.decisions[0].features = vec!["op3".into()];
+        manifest
+    }
+
+    fn has_l1_violation(manifest: &PipelineManifest) -> bool {
+        StructuralDetector::detect_l1(manifest)
+            .iter()
+            .any(|f| f.class == "L1" && f.verdict == Verdict::Violation)
+    }
+
+    #[test]
+    fn boundary_equal_time_strict_and_weak() {
+        assert!(
+            has_l1_violation(&boundary_manifest(Some(DECISION_TIME), CmpPolicy::Strict)),
+            "strict: latest == decision time must be a violation"
+        );
+        assert!(
+            !has_l1_violation(&boundary_manifest(Some(DECISION_TIME), CmpPolicy::Weak)),
+            "weak: latest == decision time must be allowed"
+        );
+    }
+
+    #[test]
+    fn boundary_one_before_and_one_after() {
+        for policy in [CmpPolicy::Strict, CmpPolicy::Weak] {
+            assert!(
+                !has_l1_violation(&boundary_manifest(Some(DECISION_TIME - 1), policy)),
+                "one before ({:?}) must be allowed",
+                policy
+            );
+            assert!(
+                has_l1_violation(&boundary_manifest(Some(DECISION_TIME + 1), policy)),
+                "one after ({:?}) must violate",
+                policy
+            );
+        }
+    }
+
+    #[test]
+    fn boundary_missing_data_is_indeterminate_never_safe() {
+        let manifest = boundary_manifest(None, CmpPolicy::Strict);
+        assert!(
+            !has_l1_violation(&manifest),
+            "missing data must not be reported as a proven L1 violation"
+        );
+        let l3 = StructuralDetector::detect_l3(&manifest, None);
+        assert!(
+            l3.iter()
+                .any(|f| f.class == "L3" && f.verdict == Verdict::Indeterminate),
+            "missing data must be L3 Indeterminate, got: {:?}",
+            l3
+        );
+        let all = StructuralDetector::run_checks(&manifest, None);
+        assert!(
+            all.iter().all(|f| f.verdict != Verdict::CertifiedSafe),
+            "missing data must never be CertifiedSafe, got: {:?}",
+            all
+        );
+    }
+
+    #[test]
+    fn boundary_path_through_multiple_operators() {
+        assert!(
+            has_l1_violation(&chain_boundary_manifest(Some(DECISION_TIME), CmpPolicy::Strict)),
+            "strict: latest == decision time through operators must violate"
+        );
+        assert!(
+            !has_l1_violation(&chain_boundary_manifest(Some(DECISION_TIME), CmpPolicy::Weak)),
+            "weak: latest == decision time through operators must be allowed"
+        );
+        for policy in [CmpPolicy::Strict, CmpPolicy::Weak] {
+            assert!(
+                !has_l1_violation(&chain_boundary_manifest(Some(DECISION_TIME - 1), policy)),
+                "one before through operators ({:?}) must be allowed",
+                policy
+            );
+            assert!(
+                has_l1_violation(&chain_boundary_manifest(Some(DECISION_TIME + 1), policy)),
+                "one after through operators ({:?}) must violate",
+                policy
+            );
+        }
+        let missing = chain_boundary_manifest(None, CmpPolicy::Strict);
+        assert!(
+            !has_l1_violation(&missing),
+            "missing data through operators must not be a proven L1 violation"
+        );
+        let l3 = StructuralDetector::detect_l3(&missing, None);
+        assert!(
+            l3.iter()
+                .any(|f| f.class == "L3" && f.verdict == Verdict::Indeterminate),
+            "missing data through operators must be L3 Indeterminate, got: {:?}",
+            l3
+        );
+    }
+
 }
 
 // ===== MATRIZ COMPLETA: todas as classes Ã— categorias Ã— seeds (120 testes) =====
