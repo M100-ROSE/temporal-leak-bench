@@ -131,6 +131,7 @@ pub fn emit_sbom(cargo_lock: &str) -> Result<String, String> {
 /// classificação via `tlb_gen::compute_metrics` e intervalos Wilson via
 /// `tlb_gen::wilson_interval`.
 pub fn emit_benchmark_summary() -> Result<String, String> {
+    eprintln!("Aviso: gerador e detectores têm o mesmo autor; acertar todos os casos não prova que o auditor funciona em sistemas reais");
     let commit_hash = get_commit_hash().unwrap_or_else(|e| e.to_string());
     let seeds: u64 = 200;
 
@@ -161,7 +162,8 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
     let mut metrics_map = serde_json::Map::new();
 
     for class in classes {
-        let class_str = class.to_string();
+        let class_str = class.to_string();       // "l1" para chaves JSON (lowercase)
+        let class_upper = format!("{:?}", class); // "L1" para filtrar expected/cases (uppercase)
         let mut all_expected = Vec::new();
         let mut all_detected = Vec::new();
         let mut all_cases = Vec::new();
@@ -182,12 +184,12 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
                         // Filtrar apenas a classe alvo
                         let filtered_expected: Vec<ExpectedCase> = case.expected
                             .into_iter()
-                            .filter(|e| e.class == class_str)
+                            .filter(|e| e.class == class_upper)
                             .collect();
 
                         let filtered_detected: Vec<DetectedCase> = detected
                             .into_iter()
-                            .filter(|d| d.class == class_str)
+                            .filter(|d| d.class == class_upper)
                             .collect();
 
                         for e in filtered_expected {
@@ -225,7 +227,7 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
         // TN: decisões avaliadas para a classe alvo que não estão em expected nem detected.
         let mut tn = 0usize;
         for dec in &all_decision_ids {
-            let key = (class_str.clone(), Some(dec.clone()));
+            let key = (class_upper.clone(), Some(dec.clone()));
             if !expected_keys.contains(&key) && !detected_keys.contains(&key) {
                 tn += 1;
             }
@@ -233,30 +235,37 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
 
         let class_metrics = compute_metrics(&all_expected, &all_detected, &all_cases);
 
+        // Guard: every class must have at least one true positive, otherwise the
+        // benchmark results are meaningless for that class.
+        let class_tp = class_metrics.get(&class_upper).map(|m| m.tp).unwrap_or(0);
+        if class_tp == 0 {
+            return Err("some class has tp=0".to_string());
+        }
+
         let metrics_json = serde_json::json!({
-            "tp": class_metrics.get(&class_str).map(|m| m.tp).unwrap_or(0),
-            "fp": class_metrics.get(&class_str).map(|m| m.fp).unwrap_or(0),
-            "fn": class_metrics.get(&class_str).map(|m| m.fn_).unwrap_or(0),
+            "tp": class_metrics.get(&class_upper).map(|m| m.tp).unwrap_or(0),
+            "fp": class_metrics.get(&class_upper).map(|m| m.fp).unwrap_or(0),
+            "fn": class_metrics.get(&class_upper).map(|m| m.fn_).unwrap_or(0),
             "tn": tn,
-            "precision": class_metrics.get(&class_str).map(|m| m.precision).unwrap_or(0.0),
-            "recall": class_metrics.get(&class_str).map(|m| m.recall).unwrap_or(0.0),
-            "fpr": class_metrics.get(&class_str).map(|m| m.fpr),
-            "fdr": class_metrics.get(&class_str).map(|m| m.false_discovery_rate).unwrap_or(0.0),
+            "precision": class_metrics.get(&class_upper).map(|m| m.precision).unwrap_or(0.0),
+            "recall": class_metrics.get(&class_upper).map(|m| m.recall).unwrap_or(0.0),
+            "fpr": class_metrics.get(&class_upper).map(|m| m.fpr),
+            "fdr": class_metrics.get(&class_upper).map(|m| m.false_discovery_rate).unwrap_or(0.0),
             "wilson": {
                 "precision_low": class_metrics
-                    .get(&class_str)
+                    .get(&class_upper)
                     .map(|m| m.precision_interval.0)
                     .unwrap_or(0.0),
                 "precision_high": class_metrics
-                    .get(&class_str)
+                    .get(&class_upper)
                     .map(|m| m.precision_interval.1)
                     .unwrap_or(1.0),
                 "recall_low": class_metrics
-                    .get(&class_str)
+                    .get(&class_upper)
                     .map(|m| m.recall_interval.0)
                     .unwrap_or(0.0),
                 "recall_high": class_metrics
-                    .get(&class_str)
+                    .get(&class_upper)
                     .map(|m| m.recall_interval.1)
                     .unwrap_or(1.0),
             }
@@ -270,6 +279,7 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
         "metrics": metrics_map,
         "edge_cases": edge_cases,
         "disclaimer": disclaimer,
+        "warning": "gerador e detectores têm o mesmo autor; acertar todos os casos não prova que o auditor funciona em sistemas reais",
     });
 
     Ok(summary.to_string())
@@ -405,6 +415,44 @@ mod tests {
                 wilson.get("recall_high").is_some(),
                 "class {} missing wilson.recall_high",
                 class_name
+            );
+        }
+    }
+
+    #[test]
+    fn emit_benchmark_summary_metrics_are_ideal_per_class() {
+        // Teste obrigatório: para cada uma das 9 classes, tp deve ser igual ao total de
+        // achados esperados (> 0), fp = 0 e fn = 0. Se falhar, imprime os números e para.
+        let result = emit_benchmark_summary().unwrap();
+        let json_value: serde_json::Value = serde_json::from_str(&result).unwrap();
+
+        let metrics = json_value.get("metrics").unwrap().as_object().unwrap();
+
+        let classes = ["l1", "l2", "l3", "l5", "l6", "l7", "l8", "l9", "l10"];
+
+        for class_name in classes {
+            let class_metrics = metrics.get(class_name).unwrap();
+            let tp = class_metrics.get("tp").unwrap().as_u64().unwrap();
+            let fp = class_metrics.get("fp").unwrap().as_u64().unwrap();
+            let fn_ = class_metrics.get("fn").unwrap().as_u64().unwrap();
+
+            eprintln!("Class {}: tp={}, fp={}, fn={}", class_name, tp, fp, fn_);
+
+            assert!(
+                tp > 0,
+                "class {} must have tp > 0, got tp={}",
+                class_name,
+                tp
+            );
+            assert_eq!(
+                fp, 0,
+                "class {} must have fp = 0, got fp={}",
+                class_name, fp
+            );
+            assert_eq!(
+                fn_, 0,
+                "class {} must have fn = 0, got fn={}",
+                class_name, fn_
             );
         }
     }
