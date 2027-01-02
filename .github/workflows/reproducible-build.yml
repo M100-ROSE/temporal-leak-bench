@@ -1,1 +1,134 @@
-chore(reproducible-build): add strip step to ensure deterministic binaries
+name: Reproducible Build
+
+on:
+  push:
+    branches: [master, continuacao]
+  pull_request:
+    branches: [master, continuacao]
+
+permissions:
+  contents: read
+
+jobs:
+  reproducible-build:
+    name: Reproducible Build Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    env:
+      # Fixed source date epoch for reproducible builds (Jan 1 2025 00:00:00 UTC)
+      SOURCE_DATE_EPOCH: 1735689600
+      CARGO_HOME: /home/runner/.cargo
+      # Remap build paths to fixed prefix to eliminate absolute paths in debug info
+      RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}/build-a=/src --remap-path-prefix=${{ github.workspace }}/build-b=/src --remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+
+    steps:
+      - name: Checkout repository (build A)
+        uses: actions/checkout@v4
+        with:
+          path: build-a
+
+      - name: Checkout repository (build B)
+        uses: actions/checkout@v4
+        with:
+          path: build-b
+
+      - name: Install Rust toolchain (stable)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rust-src
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Build workspace clean in directory A
+        working-directory: build-a
+        run: cargo build --workspace --locked --release
+
+      - name: Strip binaries (build A)
+        working-directory: build-a
+        run: |
+          find target/release -type f -executable ! -name "*.d" ! -name "*.rlib" -exec strip --strip-all {} + || true
+
+      - name: Build workspace clean in directory B
+        working-directory: build-b
+        run: cargo build --workspace --locked --release
+
+      - name: Strip binaries (build B)
+        working-directory: build-b
+        run: |
+          find target/release -type f -executable ! -name "*.d" ! -name "*.rlib" -exec strip --strip-all {} + || true
+
+      - name: Collect artifact hashes (build A)
+        id: hashes1
+        run: |
+          mkdir -p artifacts
+          (cd build-a/target/release && find . -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.rlib" -print0 | sort -z | xargs -0 sha256sum) > artifacts/hashes1.txt
+          cat artifacts/hashes1.txt
+
+      - name: Collect artifact hashes (build B)
+        id: hashes2
+        run: |
+          (cd build-b/target/release && find . -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.rlib" -print0 | sort -z | xargs -0 sha256sum) > artifacts/hashes2.txt
+          cat artifacts/hashes2.txt
+
+      - name: Compare hashes
+        run: |
+          if diff -u artifacts/hashes1.txt artifacts/hashes2.txt; then
+            echo "Build is reproducible across two clean directories"
+          else
+            echo "Build is NOT reproducible: artifact hashes differ"
+            exit 1
+          fi
+
+      - name: Upload hashes as artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reproducible-build-hashes
+          path: artifacts/
+          retention-days: 30
+
+  # Optional: Verify cargo-fuzz targets can be built (no execution, nightly required)
+  fuzz-build:
+    name: Fuzz Targets Build Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    env:
+      SOURCE_DATE_EPOCH: 1735689600
+      CARGO_HOME: /home/runner/.cargo
+      RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (nightly for cargo-fuzz)
+        uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: rust-src, llvm-tools-preview
+
+      - name: Cache cargo registry
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-fuzz-cargo-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-fuzz-cargo-
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Build fuzz targets
+        run: cargo fuzz build
