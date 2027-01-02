@@ -378,7 +378,7 @@ fn main() {
 
     if l9_audited {
         let policy = tlb_protocol::ProtocolPolicy::default();
-        let log = effective_log.unwrap_or_else(tlb_protocol::ProtocolLog::new);
+        let log = effective_log.unwrap_or_default();
         findings.extend(tlb_protocol::ProtocolAuditor::audit(
             &manifest, &log, &policy,
         ));

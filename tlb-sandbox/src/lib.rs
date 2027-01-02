@@ -75,16 +75,11 @@ pub enum AccessStatus {
 /// can exercise the module against future data, but it is never certifiable:
 /// reports in this mode always fail (`certifiable == false`, `passed() == false`
 /// and `exit_code() == 2`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum SandboxMode {
+    #[default]
     Audit,
     TestExposeFuture,
-}
-
-impl Default for SandboxMode {
-    fn default() -> Self {
-        SandboxMode::Audit
-    }
 }
 
 /// Record of one `read(index)` host call.
@@ -293,13 +288,7 @@ impl SandboxModule {
         let mut decisions = Vec::with_capacity(manifest.decisions.len());
         for decision in &manifest.decisions {
             let outcome = execute_decision(
-                compiled,
-                &linker,
-                manifest,
-                decision,
-                &intervals,
-                function,
-                mode,
+                compiled, &linker, manifest, decision, &intervals, function, mode,
             )?;
             decisions.push(outcome);
         }
@@ -950,10 +939,7 @@ mod tests {
         let sandbox = Sandbox::new();
         let build = |future_value: i32| {
             let mut manifest = make_manifest(
-                vec![
-                    ("past", Some(0), Some(50)),
-                    ("future", Some(0), Some(200)),
-                ],
+                vec![("past", Some(0), Some(50)), ("future", Some(0), Some(200))],
                 vec![("dec1", 100, Some(100), vec!["past", "future"])],
                 CmpPolicy::Strict,
             );
@@ -989,10 +975,7 @@ mod tests {
         let sandbox = Sandbox::new();
         let build = |future_value: Option<i32>| {
             let mut manifest = make_manifest(
-                vec![
-                    ("past", Some(0), Some(50)),
-                    ("future", Some(0), Some(200)),
-                ],
+                vec![("past", Some(0), Some(50)), ("future", Some(0), Some(200))],
                 vec![("dec1", 100, Some(100), vec!["past", "future"])],
                 CmpPolicy::Strict,
             );

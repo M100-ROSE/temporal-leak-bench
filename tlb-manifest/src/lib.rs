@@ -499,7 +499,12 @@ mod tests {
 
     #[test]
     fn preset_roundtrip() {
-        for preset in [Preset::HistoricalReplay, Preset::LiveProspective, Preset::RetrospectiveAnalysis, Preset::OnlineUpdate] {
+        for preset in [
+            Preset::HistoricalReplay,
+            Preset::LiveProspective,
+            Preset::RetrospectiveAnalysis,
+            Preset::OnlineUpdate,
+        ] {
             let json = serde_json::to_string(&preset).unwrap();
             assert_eq!(serde_json::from_str::<Preset>(&json).unwrap(), preset);
         }
@@ -531,7 +536,13 @@ mod tests {
         let json = r#"{"schema_version": 1, "task": {"preset": "historical_replay", "comparison": "strict"}, "sources": [{"id":"s1","role":"label","availability":{"earliest":0,"latest":50}}], "operators": [], "models": [], "decisions": []}"#;
         let manifest: PipelineManifest = serde_json::from_str(json).unwrap();
         assert_eq!(manifest.sources[0].role, Some(SourceRole::Label));
-        assert_eq!(manifest.sources[0].availability.earliest, Some(Stamp::new(0)));
-        assert_eq!(manifest.sources[0].availability.latest, Some(Stamp::new(50)));
+        assert_eq!(
+            manifest.sources[0].availability.earliest,
+            Some(Stamp::new(0))
+        );
+        assert_eq!(
+            manifest.sources[0].availability.latest,
+            Some(Stamp::new(50))
+        );
     }
 }

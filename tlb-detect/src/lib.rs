@@ -2708,7 +2708,11 @@ mod tests {
             CmpPolicy::Weak,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.is_empty(), "weak: latest==time is safe, got {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "weak: latest==time is safe, got {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -2721,7 +2725,10 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.iter().any(|f| f.class == "L1"), "strict: latest==time must leak");
+        assert!(
+            findings.iter().any(|f| f.class == "L1"),
+            "strict: latest==time must leak"
+        );
     }
 
     #[test]
@@ -2734,7 +2741,11 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.is_empty(), "latest=99 < 100 strict passes: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "latest=99 < 100 strict passes: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -2785,7 +2796,11 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.iter().any(|f| f.class == "L1"), "hi>cutoff leaks: {:?}", findings);
+        assert!(
+            findings.iter().any(|f| f.class == "L1"),
+            "hi>cutoff leaks: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -2833,7 +2848,11 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.is_empty(), "deployed==fit_completion passes: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "deployed==fit_completion passes: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -2857,7 +2876,11 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.iter().any(|f| f.class != "L2"), "model as feature should not be treated as model: {:?}", findings);
+        assert!(
+            findings.iter().any(|f| f.class != "L2"),
+            "model as feature should not be treated as model: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -2886,7 +2909,11 @@ mod tests {
         );
         // role stays None (source without label role) -> no L6 finding
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(!findings.iter().any(|f| f.class == "L6"), "no role means clean: {:?}", findings);
+        assert!(
+            !findings.iter().any(|f| f.class == "L6"),
+            "no role means clean: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -2906,7 +2933,11 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.is_empty(), "unused future source is not leakage: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "unused future source is not leakage: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -2978,7 +3009,12 @@ mod tests {
 
     #[test]
     fn verify_decision_time_strict_equal_fit_fails() {
-        assert!(!verify_decision_time(100, Some(100), 100, CmpPolicy::Strict));
+        assert!(!verify_decision_time(
+            100,
+            Some(100),
+            100,
+            CmpPolicy::Strict
+        ));
     }
 
     #[test]
@@ -2991,8 +3027,20 @@ mod tests {
                 hi: Ext::Finite(Stamp::new(50)),
             },
         );
-        assert!(verify_feature_availability(&intervals, "x", 100, None, CmpPolicy::Strict));
-        assert!(!verify_feature_availability(&intervals, "x", 100, Some(40), CmpPolicy::Strict));
+        assert!(verify_feature_availability(
+            &intervals,
+            "x",
+            100,
+            None,
+            CmpPolicy::Strict
+        ));
+        assert!(!verify_feature_availability(
+            &intervals,
+            "x",
+            100,
+            Some(40),
+            CmpPolicy::Strict
+        ));
     }
 
     #[test]
@@ -3130,7 +3178,11 @@ mod tests {
         }"#;
         let manifest: PipelineManifest = from_str(json).unwrap();
         let findings = StructuralDetector::detect_l7(&manifest, None);
-        assert!(findings.is_empty(), "past label availability is clean: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "past label availability is clean: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -3162,7 +3214,9 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::detect_l8(&manifest, None);
-        assert!(findings.iter().any(|f| f.class == "L8" && f.verdict == Verdict::Indeterminate));
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L8" && f.verdict == Verdict::Indeterminate));
     }
 
     #[test]
@@ -3212,7 +3266,11 @@ mod tests {
         });
         store.add_chain("series".to_string(), chain);
         let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
-        assert!(findings.is_empty(), "release==deadline is safe: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "release==deadline is safe: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -3230,7 +3288,11 @@ mod tests {
         });
         store.add_chain("series".to_string(), chain);
         let findings = StructuralDetector::detect_l5(&manifest, Some(&store));
-        assert!(findings.is_empty(), "release before deadline is safe: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "release before deadline is safe: {:?}",
+            findings
+        );
     }
 
     #[test]
@@ -3263,8 +3325,12 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.iter().all(|f| f.decision_id.as_deref() != Some("dec_ok")));
-        assert!(findings.iter().any(|f| f.class == "L1" && f.decision_id.as_deref() == Some("dec_bad")));
+        assert!(findings
+            .iter()
+            .all(|f| f.decision_id.as_deref() != Some("dec_ok")));
+        assert!(findings
+            .iter()
+            .any(|f| f.class == "L1" && f.decision_id.as_deref() == Some("dec_bad")));
     }
 
     #[test]
@@ -3278,14 +3344,21 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.iter().any(|f| f.verdict == Verdict::Indeterminate), "got {:?}", findings);
+        assert!(
+            findings.iter().any(|f| f.verdict == Verdict::Indeterminate),
+            "got {:?}",
+            findings
+        );
     }
 
     #[test]
     fn model_with_multiple_inputs_one_future_leaks() {
         // "future" starts at 200 > fit_completion=50 -> L2 violation
         let manifest = build_manifest(
-            vec![("past", Some(0), Some(50)), ("future", Some(200), Some(300))],
+            vec![
+                ("past", Some(0), Some(50)),
+                ("future", Some(200), Some(300)),
+            ],
             vec![],
             vec![ModelDecl {
                 id: "m1".into(),
@@ -3316,7 +3389,9 @@ mod tests {
             CmpPolicy::Strict,
         );
         for i in 0..50 {
-            manifest.decisions.push(dec(&format!("d{}", i), 100, vec!["src"]));
+            manifest
+                .decisions
+                .push(dec(&format!("d{}", i), 100, vec!["src"]));
         }
         let findings = StructuralDetector::run_checks(&manifest, None);
         assert_eq!(findings.iter().filter(|f| f.class == "L1").count(), 50);
@@ -3379,7 +3454,11 @@ mod tests {
             CmpPolicy::Strict,
         );
         let findings = StructuralDetector::run_checks(&manifest, None);
-        assert!(findings.is_empty(), "fully past manifest is clean: {:?}", findings);
+        assert!(
+            findings.is_empty(),
+            "fully past manifest is clean: {:?}",
+            findings
+        );
     }
 
     #[test]

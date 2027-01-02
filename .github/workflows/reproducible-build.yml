@@ -20,11 +20,18 @@ jobs:
       SOURCE_DATE_EPOCH: 1735689600
       CARGO_HOME: /home/runner/.cargo
       # Remap build paths to fixed prefix to eliminate absolute paths in debug info
-      RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
+      RUSTFLAGS: "--remap-path-prefix=${{ github.workspace }}/build-a=/src --remap-path-prefix=${{ github.workspace }}/build-b=/src --remap-path-prefix=${{ github.workspace }}=/src --remap-path-prefix=/home/runner/.cargo=/registry"
 
     steps:
-      - name: Checkout repository
+      - name: Checkout repository (build A)
         uses: actions/checkout@v4
+        with:
+          path: build-a
+
+      - name: Checkout repository (build B)
+        uses: actions/checkout@v4
+        with:
+          path: build-b
 
       - name: Install Rust toolchain (stable)
         uses: dtolnay/rust-toolchain@stable
@@ -37,41 +44,37 @@ jobs:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target
           key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-
 
-      - name: Build workspace (first pass)
+      - name: Build workspace clean in directory A
+        working-directory: build-a
         run: cargo build --workspace --locked --release
 
-      - name: Collect artifact hashes (first pass)
+      - name: Build workspace clean in directory B
+        working-directory: build-b
+        run: cargo build --workspace --locked --release
+
+      - name: Collect artifact hashes (build A)
         id: hashes1
         run: |
           mkdir -p artifacts
-          # Hash all binaries in target/release
-          find target/release -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.rlib" -exec sha256sum {} \; | sort > artifacts/hashes1.txt
+          (cd build-a/target/release && find . -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.rlib" -print0 | sort -z | xargs -0 sha256sum) > artifacts/hashes1.txt
           cat artifacts/hashes1.txt
 
-      - name: Clean build artifacts
-        run: cargo clean -p tlb-cli -p tlb-bench -p tlb-report -p tlb-sandbox || true
-        # Only clean selected binaries to speed up; full clean also works
-
-      - name: Build workspace (second pass)
-        run: cargo build --workspace --locked --release
-
-      - name: Collect artifact hashes (second pass)
+      - name: Collect artifact hashes (build B)
         id: hashes2
         run: |
-          find target/release -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.rlib" -exec sha256sum {} \; | sort > artifacts/hashes2.txt
+          (cd build-b/target/release && find . -maxdepth 1 -type f -executable ! -name "*.d" ! -name "*.rlib" -print0 | sort -z | xargs -0 sha256sum) > artifacts/hashes2.txt
           cat artifacts/hashes2.txt
 
       - name: Compare hashes
         run: |
           if diff -u artifacts/hashes1.txt artifacts/hashes2.txt; then
-            echo "✓ Build is reproducible: all artifact hashes match"
+            echo "Build is reproducible across two clean directories"
           else
-            echo "✗ Build is NOT reproducible: artifact hashes differ"
+            echo "Build is NOT reproducible: artifact hashes differ"
             exit 1
           fi
 

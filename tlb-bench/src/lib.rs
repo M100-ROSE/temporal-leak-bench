@@ -1,10 +1,10 @@
-use std::time::Instant;
-use std::process::Command;
 use std::collections::BTreeSet;
+use std::process::Command;
+use std::time::Instant;
 
 use tlb_gen::{
-    CaseCategory, CaseSpec, DetectedCase, EvaluatedCase, ExpectedCase, LeakClass,
-    compute_metrics, generate, run_case_detector,
+    compute_metrics, generate, run_case_detector, CaseCategory, CaseSpec, DetectedCase,
+    EvaluatedCase, ExpectedCase, LeakClass,
 };
 
 pub struct Bench;
@@ -162,7 +162,7 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
     let mut metrics_map = serde_json::Map::new();
 
     for class in classes {
-        let class_str = class.to_string();       // "l1" para chaves JSON (lowercase)
+        let class_str = class.to_string(); // "l1" para chaves JSON (lowercase)
         let class_upper = format!("{:?}", class); // "L1" para filtrar expected/cases (uppercase)
         let mut all_expected = Vec::new();
         let mut all_detected = Vec::new();
@@ -173,54 +173,57 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
         for category in [CaseCategory::Clean, CaseCategory::Leaked] {
             for seed in 1u64..=seeds {
                 let spec = CaseSpec::new(seed, category, 4, 3, class);
-                match generate(&spec) {
-                    Ok(case) => {
-                        let detected_tuples = run_case_detector(&case)?;
-                        let detected: Vec<DetectedCase> = detected_tuples
-                            .into_iter()
-                            .map(|(c, d, _)| DetectedCase { class: c, decision_id: d })
-                            .collect();
+                if let Ok(case) = generate(&spec) {
+                    let detected_tuples = run_case_detector(&case)?;
+                    let detected: Vec<DetectedCase> = detected_tuples
+                        .into_iter()
+                        .map(|(c, d, _)| DetectedCase {
+                            class: c,
+                            decision_id: d,
+                        })
+                        .collect();
 
-                        // Filtrar apenas a classe alvo
-                        let filtered_expected: Vec<ExpectedCase> = case.expected
-                            .into_iter()
-                            .filter(|e| e.class == class_upper)
-                            .collect();
+                    // Filtrar apenas a classe alvo
+                    let filtered_expected: Vec<ExpectedCase> = case
+                        .expected
+                        .into_iter()
+                        .filter(|e| e.class == class_upper)
+                        .collect();
 
-                        let filtered_detected: Vec<DetectedCase> = detected
-                            .into_iter()
-                            .filter(|d| d.class == class_upper)
-                            .collect();
+                    let filtered_detected: Vec<DetectedCase> = detected
+                        .into_iter()
+                        .filter(|d| d.class == class_upper)
+                        .collect();
 
-                        for e in filtered_expected {
-                            let class = e.class.clone();
-                            let decision_id = e.decision_id.clone();
-                            all_expected.push(e);
-                            all_cases.push(EvaluatedCase { class, decision_id });
-                        }
-
-                        for d in filtered_detected {
-                            let class = d.class.clone();
-                            let decision_id = d.decision_id.clone();
-                            all_detected.push(d);
-                            all_cases.push(EvaluatedCase { class, decision_id });
-                        }
-
-                        // Toda decisão do caso é avaliada pelo detector para a classe alvo.
-                        for dec in &case.manifest.decisions {
-                            all_decision_ids.push(dec.id.clone());
-                        }
+                    for e in filtered_expected {
+                        let class = e.class.clone();
+                        let decision_id = e.decision_id.clone();
+                        all_expected.push(e);
+                        all_cases.push(EvaluatedCase { class, decision_id });
                     }
-                    Err(_) => {}
+
+                    for d in filtered_detected {
+                        let class = d.class.clone();
+                        let decision_id = d.decision_id.clone();
+                        all_detected.push(d);
+                        all_cases.push(EvaluatedCase { class, decision_id });
+                    }
+
+                    // Toda decisão do caso é avaliada pelo detector para a classe alvo.
+                    for dec in &case.manifest.decisions {
+                        all_decision_ids.push(dec.id.clone());
+                    }
                 }
             }
         }
 
         // Conjuntos para cálculo de true negatives.
-        let expected_keys: BTreeSet<(String, Option<String>)> = all_expected.iter()
+        let expected_keys: BTreeSet<(String, Option<String>)> = all_expected
+            .iter()
             .map(|e| (e.class.clone(), e.decision_id.clone()))
             .collect();
-        let detected_keys: BTreeSet<(String, Option<String>)> = all_detected.iter()
+        let detected_keys: BTreeSet<(String, Option<String>)> = all_detected
+            .iter()
             .map(|d| (d.class.clone(), d.decision_id.clone()))
             .collect();
 
@@ -321,7 +324,6 @@ fn get_commit_hash() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json;
 
     #[test]
     fn emit_benchmark_summary_returns_valid_json() {
@@ -332,11 +334,20 @@ mod tests {
         let json_value: serde_json::Value = serde_json::from_str(&json_str).unwrap();
 
         // Check required fields
-        assert!(json_value.get("commit_hash").is_some(), "commit_hash field missing");
+        assert!(
+            json_value.get("commit_hash").is_some(),
+            "commit_hash field missing"
+        );
         assert!(json_value.get("seeds").is_some(), "seeds field missing");
         assert!(json_value.get("metrics").is_some(), "metrics field missing");
-        assert!(json_value.get("edge_cases").is_some(), "edge_cases field missing");
-        assert!(json_value.get("disclaimer").is_some(), "disclaimer field missing");
+        assert!(
+            json_value.get("edge_cases").is_some(),
+            "edge_cases field missing"
+        );
+        assert!(
+            json_value.get("disclaimer").is_some(),
+            "disclaimer field missing"
+        );
 
         // Check seeds value
         assert_eq!(json_value["seeds"].as_u64(), Some(200));
@@ -352,7 +363,10 @@ mod tests {
         // Check disclaimer is a non-empty string
         let disclaimer = json_value.get("disclaimer").unwrap();
         assert!(disclaimer.is_string(), "disclaimer should be a string");
-        assert!(!disclaimer.as_str().unwrap().is_empty(), "disclaimer should not be empty");
+        assert!(
+            !disclaimer.as_str().unwrap().is_empty(),
+            "disclaimer should not be empty"
+        );
     }
 
     #[test]
@@ -363,9 +377,7 @@ mod tests {
         let metrics = json_value.get("metrics").unwrap().as_object().unwrap();
 
         // All expected classes should be present
-        for class_name in [
-            "l1", "l2", "l3", "l5", "l6", "l7", "l8", "l9", "l10",
-        ] {
+        for class_name in ["l1", "l2", "l3", "l5", "l6", "l7", "l8", "l9", "l10"] {
             assert!(
                 metrics.contains_key(class_name),
                 "metrics should contain class {}",
@@ -373,10 +385,26 @@ mod tests {
             );
 
             let class_metrics = metrics.get(class_name).unwrap();
-            assert!(class_metrics.get("tp").is_some(), "class {} missing tp", class_name);
-            assert!(class_metrics.get("fp").is_some(), "class {} missing fp", class_name);
-            assert!(class_metrics.get("fn").is_some(), "class {} missing fn", class_name);
-            assert!(class_metrics.get("tn").is_some(), "class {} missing tn", class_name);
+            assert!(
+                class_metrics.get("tp").is_some(),
+                "class {} missing tp",
+                class_name
+            );
+            assert!(
+                class_metrics.get("fp").is_some(),
+                "class {} missing fp",
+                class_name
+            );
+            assert!(
+                class_metrics.get("fn").is_some(),
+                "class {} missing fn",
+                class_name
+            );
+            assert!(
+                class_metrics.get("tn").is_some(),
+                "class {} missing tn",
+                class_name
+            );
             assert!(
                 class_metrics.get("precision").is_some(),
                 "class {} missing precision",
@@ -387,8 +415,16 @@ mod tests {
                 "class {} missing recall",
                 class_name
             );
-            assert!(class_metrics.get("fpr").is_some(), "class {} missing fpr", class_name);
-            assert!(class_metrics.get("fdr").is_some(), "class {} missing fdr", class_name);
+            assert!(
+                class_metrics.get("fpr").is_some(),
+                "class {} missing fpr",
+                class_name
+            );
+            assert!(
+                class_metrics.get("fdr").is_some(),
+                "class {} missing fdr",
+                class_name
+            );
             assert!(
                 class_metrics.get("wilson").is_some(),
                 "class {} missing wilson",

@@ -69,7 +69,7 @@ fn make_protocol_log() -> String {
     r#"{"id":"fit1","kind":"model_fit","at":50,"subject":"m1"}
 {"id":"deploy1","kind":"model_deploy","at":50,"subject":"m1"}
 {"id":"dec1","kind":"decision","at":100,"subject":"d1"}"#
-    .to_string()
+        .to_string()
 }
 
 #[test]
@@ -91,7 +91,11 @@ fn l9_no_audit_no_log() {
     let output_text = format!("{}\n{}", stdout, stderr);
 
     assert_eq!(code, Some(0), "should exit with 0, output: {}", output_text);
-    assert!(output_text.contains("L9: não analisada"), "should show 'L9: não analisada', output: {}", output_text);
+    assert!(
+        output_text.contains("L9: não analisada"),
+        "should show 'L9: não analisada', output: {}",
+        output_text
+    );
 }
 
 #[test]
@@ -113,7 +117,11 @@ fn l9_require_protocol_no_log() {
     let output_text = format!("{}\n{}", stdout, stderr);
 
     assert_eq!(code, Some(2), "should exit with 2, output: {}", output_text);
-    assert!(output_text.contains("Finding L9: IND"), "should show Finding L9: IND, output: {}", output_text);
+    assert!(
+        output_text.contains("Finding L9: IND"),
+        "should show Finding L9: IND, output: {}",
+        output_text
+    );
 }
 
 #[test]
@@ -121,7 +129,7 @@ fn l9_protocol_log_in_manifest() {
     let dir = TempDir::new("protocol_log_in_manifest");
     let manifest_path = dir.file("manifest.json", &make_manifest());
     let log_path = dir.file("protocol_log.jsonl", &make_protocol_log());
-    fs::write(&log_path, &make_protocol_log()).unwrap();
+    fs::write(&log_path, make_protocol_log()).unwrap();
 
     // Append protocol_log to manifest
     let manifest_content = fs::read_to_string(&manifest_path).unwrap();
@@ -143,8 +151,16 @@ fn l9_protocol_log_in_manifest() {
     let output_text = format!("{}\n{}", stdout, stderr);
 
     assert_eq!(code, Some(0), "should exit with 0, output: {}", output_text);
-    assert!(!output_text.contains("L9: não analisada"), "should not show 'L9: não analisada', output: {}", output_text);
-    assert!(!output_text.contains("Finding L9"), "should not have L9 finding, output: {}", output_text);
+    assert!(
+        !output_text.contains("L9: não analisada"),
+        "should not show 'L9: não analisada', output: {}",
+        output_text
+    );
+    assert!(
+        !output_text.contains("Finding L9"),
+        "should not have L9 finding, output: {}",
+        output_text
+    );
 }
 
 #[test]
@@ -168,6 +184,10 @@ fn l9_gateway_only_not_audited() {
     let output_text = format!("{}\n{}", stdout, stderr);
 
     assert_eq!(code, Some(0), "should exit with 0, output: {}", output_text);
-    assert!(output_text.contains("L9: não analisada"), "should show 'L9: não analisada', output: {}", output_text);
+    assert!(
+        output_text.contains("L9: não analisada"),
+        "should show 'L9: não analisada', output: {}",
+        output_text
+    );
     assert!(gateway_path.exists(), "gateway log should be created");
 }
