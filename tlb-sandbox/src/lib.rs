@@ -68,6 +68,25 @@ pub enum AccessStatus {
     Undeclared,
 }
 
+/// Host execution mode.
+///
+/// `Audit` is the certifying mode: unavailable sources are always refused.
+/// `TestExposeFuture` exposes declared values of unavailable sources so tests
+/// can exercise the module against future data, but it is never certifiable:
+/// reports in this mode always fail (`certifiable == false`, `passed() == false`
+/// and `exit_code() == 2`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxMode {
+    Audit,
+    TestExposeFuture,
+}
+
+impl Default for SandboxMode {
+    fn default() -> Self {
+        SandboxMode::Audit
+    }
+}
+
 /// Record of one `read(index)` host call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AccessRecord {
@@ -88,6 +107,8 @@ pub struct DecisionOutcome {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxReport {
     pub decisions: Vec<DecisionOutcome>,
+    pub mode: SandboxMode,
+    pub certifiable: bool,
 }
 
 impl SandboxReport {
@@ -98,7 +119,7 @@ impl SandboxReport {
     }
 
     pub fn exit_code(&self) -> i32 {
-        if self.has_leaks() {
+        if self.has_leaks() || !self.certifiable {
             2
         } else {
             0
@@ -106,7 +127,7 @@ impl SandboxReport {
     }
 
     pub fn passed(&self) -> bool {
-        !self.has_leaks()
+        self.certifiable && !self.has_leaks()
     }
 
     pub fn total_accesses(&self) -> usize {
@@ -124,6 +145,7 @@ struct HostState {
     intervals: Arc<HashMap<String, Interval>>,
     accesses: Vec<AccessRecord>,
     missing_value_source: Option<String>,
+    mode: SandboxMode,
     limits: StoreLimits,
 }
 
@@ -163,9 +185,10 @@ fn record_access(state: &mut HostState, index: i32) -> AccessStatus {
 fn host_read_i64(mut caller: Caller<'_, HostState>, index: i32) -> i64 {
     let state = caller.data_mut();
     let status = record_access(state, index);
-    if status == AccessStatus::Allowed {
-        let idx = usize::try_from(index).ok();
-        match idx.and_then(|idx| state.values.get(idx).copied().flatten()) {
+    let idx = usize::try_from(index).ok();
+    match status {
+        AccessStatus::Allowed => match idx.and_then(|idx| state.values.get(idx).copied().flatten())
+        {
             Some(value) => value as i64,
             None => {
                 if state.missing_value_source.is_none() {
@@ -174,9 +197,12 @@ fn host_read_i64(mut caller: Caller<'_, HostState>, index: i32) -> i64 {
                 }
                 READ_REFUSED
             }
-        }
-    } else {
-        READ_REFUSED
+        },
+        AccessStatus::Unavailable if state.mode == SandboxMode::TestExposeFuture => idx
+            .and_then(|idx| state.values.get(idx).copied().flatten())
+            .map(|value| value as i64)
+            .unwrap_or(READ_REFUSED),
+        _ => READ_REFUSED,
     }
 }
 
@@ -227,6 +253,23 @@ impl SandboxModule {
         manifest: &PipelineManifest,
         function: &str,
     ) -> Result<SandboxReport, SandboxError> {
+        self.audit_manifest_with_function_and_mode(manifest, function, SandboxMode::Audit)
+    }
+
+    pub fn audit_manifest_with_mode(
+        &self,
+        manifest: &PipelineManifest,
+        mode: SandboxMode,
+    ) -> Result<SandboxReport, SandboxError> {
+        self.audit_manifest_with_function_and_mode(manifest, DEFAULT_FUNCTION, mode)
+    }
+
+    pub fn audit_manifest_with_function_and_mode(
+        &self,
+        manifest: &PipelineManifest,
+        function: &str,
+        mode: SandboxMode,
+    ) -> Result<SandboxReport, SandboxError> {
         let compiled = &self.inner;
         // Validate the exported entry point before running any decision so a
         // manifest with zero decisions still fails closed on a bad module.
@@ -249,12 +292,23 @@ impl SandboxModule {
 
         let mut decisions = Vec::with_capacity(manifest.decisions.len());
         for decision in &manifest.decisions {
-            let outcome =
-                execute_decision(compiled, &linker, manifest, decision, &intervals, function)?;
+            let outcome = execute_decision(
+                compiled,
+                &linker,
+                manifest,
+                decision,
+                &intervals,
+                function,
+                mode,
+            )?;
             decisions.push(outcome);
         }
 
-        Ok(SandboxReport { decisions })
+        Ok(SandboxReport {
+            decisions,
+            mode,
+            certifiable: mode == SandboxMode::Audit,
+        })
     }
 }
 
@@ -296,6 +350,7 @@ fn execute_decision(
     decision: &DecisionDecl,
     intervals: &Arc<HashMap<String, Interval>>,
     function: &str,
+    mode: SandboxMode,
 ) -> Result<DecisionOutcome, SandboxError> {
     let source_ids: Vec<String> = manifest.sources.iter().map(|s| s.id.clone()).collect();
     let source_values: Vec<Option<i32>> = manifest.sources.iter().map(|s| s.value).collect();
@@ -317,6 +372,7 @@ fn execute_decision(
         intervals: Arc::clone(intervals),
         accesses: Vec::new(),
         missing_value_source: None,
+        mode,
         limits,
     };
     let mut store = Store::new(&compiled.engine, state);
@@ -512,6 +568,27 @@ impl Sandbox {
         self.load_module(wasm)?
             .audit_manifest_with_function(manifest, function)
     }
+
+    pub fn audit_manifest_with_mode(
+        &self,
+        manifest: &PipelineManifest,
+        wasm: impl AsRef<[u8]>,
+        mode: SandboxMode,
+    ) -> Result<SandboxReport, SandboxError> {
+        self.load_module(wasm)?
+            .audit_manifest_with_mode(manifest, mode)
+    }
+
+    pub fn audit_manifest_with_function_and_mode(
+        &self,
+        manifest: &PipelineManifest,
+        wasm: impl AsRef<[u8]>,
+        function: &str,
+        mode: SandboxMode,
+    ) -> Result<SandboxReport, SandboxError> {
+        self.load_module(wasm)?
+            .audit_manifest_with_function_and_mode(manifest, function, mode)
+    }
 }
 
 impl Default for Sandbox {
@@ -616,6 +693,15 @@ mod tests {
                 (import "env" "read" (func $read (param i32) (result i32)))
                 (func (export "decide") (result i32)
                     (call $read (i32.const {index}))))"#
+        )
+    }
+
+    fn read_i64_index_wasm(index: i32) -> String {
+        format!(
+            r#"(module
+                (import "env" "read" (func $read (param i32) (result i64)))
+                (func (export "decide") (result i32)
+                    (i32.wrap_i64 (call $read (i32.const {index})))))"#
         )
     }
 
@@ -857,6 +943,149 @@ mod tests {
         assert_eq!(outcome.accesses[0].status, AccessStatus::Unavailable);
         assert!(outcome.accesses[0].source_id.is_some());
         assert_eq!(outcome.accesses[0].source_id.as_ref().unwrap(), "src1");
+    }
+
+    #[test]
+    fn r2_alterar_fato_futuro_mantendo_passado_nao_altera_auditoria() {
+        let sandbox = Sandbox::new();
+        let build = |future_value: i32| {
+            let mut manifest = make_manifest(
+                vec![
+                    ("past", Some(0), Some(50)),
+                    ("future", Some(0), Some(200)),
+                ],
+                vec![("dec1", 100, Some(100), vec!["past", "future"])],
+                CmpPolicy::Strict,
+            );
+            manifest.sources[0].value = Some(5);
+            manifest.sources[1].value = Some(future_value);
+            manifest
+        };
+        let wasm = read_i64_index_wasm(1);
+        let report_a = sandbox
+            .audit_manifest(&build(9), &wasm)
+            .expect("audit with future value 9");
+        let report_b = sandbox
+            .audit_manifest(&build(99), &wasm)
+            .expect("audit with future value 99");
+
+        assert_eq!(
+            report_a, report_b,
+            "R2: alterar fato futuro mudou a auditoria"
+        );
+        assert_eq!(
+            report_a.decisions[0].value, 0,
+            "future value must stay refused in audit mode"
+        );
+        assert_eq!(
+            report_a.decisions[0].accesses[0].status,
+            AccessStatus::Unavailable
+        );
+        assert_eq!(report_a.exit_code(), 2);
+    }
+
+    #[test]
+    fn r3_remover_fato_futuro_mantendo_passado_nao_altera_auditoria() {
+        let sandbox = Sandbox::new();
+        let build = |future_value: Option<i32>| {
+            let mut manifest = make_manifest(
+                vec![
+                    ("past", Some(0), Some(50)),
+                    ("future", Some(0), Some(200)),
+                ],
+                vec![("dec1", 100, Some(100), vec!["past", "future"])],
+                CmpPolicy::Strict,
+            );
+            manifest.sources[0].value = Some(5);
+            manifest.sources[1].value = future_value;
+            manifest
+        };
+        let wasm = read_i64_index_wasm(1);
+        let present = sandbox
+            .audit_manifest(&build(Some(9)), &wasm)
+            .expect("audit with future value");
+        let removed = sandbox
+            .audit_manifest(&build(None), &wasm)
+            .expect("audit without future value must not fail");
+
+        assert_eq!(
+            present, removed,
+            "R3: remover fato futuro mudou a auditoria"
+        );
+        assert_eq!(removed.decisions[0].value, 0);
+        assert_eq!(
+            removed.decisions[0].accesses[0].status,
+            AccessStatus::Unavailable
+        );
+        assert_eq!(removed.exit_code(), 2);
+    }
+
+    #[test]
+    fn r4_host_expoe_futuro_apenas_em_modo_de_teste_que_nunca_certifica() {
+        let sandbox = Sandbox::new();
+        let mut manifest =
+            single_source_manifest(Some(0), Some(200), 100, Some(100), CmpPolicy::Strict);
+        manifest.sources[0].value = Some(9);
+        let wasm = read_i64_index_wasm(0);
+
+        let audit = sandbox
+            .audit_manifest_with_mode(&manifest, &wasm, SandboxMode::Audit)
+            .expect("audit mode run");
+        assert_eq!(audit.mode, SandboxMode::Audit);
+        assert_eq!(
+            audit.decisions[0].value, 0,
+            "Audit must not expose future value"
+        );
+        assert_eq!(
+            audit.decisions[0].accesses[0].status,
+            AccessStatus::Unavailable
+        );
+        assert!(audit.certifiable);
+
+        let test_mode = sandbox
+            .audit_manifest_with_mode(&manifest, &wasm, SandboxMode::TestExposeFuture)
+            .expect("test mode run");
+        assert_eq!(test_mode.mode, SandboxMode::TestExposeFuture);
+        assert_eq!(
+            test_mode.decisions[0].value, 9,
+            "test mode should expose future value"
+        );
+        assert_eq!(
+            test_mode.decisions[0].accesses[0].status,
+            AccessStatus::Unavailable
+        );
+        assert!(!test_mode.certifiable);
+        assert!(!test_mode.passed());
+        assert_eq!(test_mode.exit_code(), 2);
+
+        let mut allowed_manifest = make_manifest(
+            vec![("past", Some(0), Some(50))],
+            vec![("dec1", 100, Some(100), vec!["past"])],
+            CmpPolicy::Strict,
+        );
+        allowed_manifest.sources[0].value = Some(5);
+        let allowed_wasm = read_i64_index_wasm(0);
+
+        let allowed_audit = sandbox
+            .audit_manifest(&allowed_manifest, &allowed_wasm)
+            .expect("audit allowed run");
+        assert!(allowed_audit.certifiable);
+        assert!(allowed_audit.passed());
+        assert_eq!(allowed_audit.exit_code(), 0);
+        assert_eq!(allowed_audit.decisions[0].value, 5);
+
+        let allowed_test = sandbox
+            .audit_manifest_with_mode(
+                &allowed_manifest,
+                &allowed_wasm,
+                SandboxMode::TestExposeFuture,
+            )
+            .expect("test mode allowed run");
+        assert!(!allowed_test.has_leaks());
+        assert!(!allowed_test.certifiable);
+        assert!(!allowed_test.passed());
+        assert_eq!(allowed_test.exit_code(), 2);
+        assert_eq!(allowed_test.decisions[0].value, 5);
     }
 
     #[test]
