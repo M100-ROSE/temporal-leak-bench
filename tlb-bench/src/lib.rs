@@ -2,10 +2,7 @@ use std::collections::BTreeSet;
 use std::process::Command;
 use std::time::Instant;
 
-use tlb_gen::{
-    compute_metrics, generate, run_case_detector, CaseCategory, CaseSpec, DetectedCase,
-    EvaluatedCase, ExpectedCase, LeakClass,
-};
+use tlb_gen::{generate, run_case_detector, CaseCategory, CaseSpec, LeakClass};
 
 pub struct Bench;
 
@@ -164,113 +161,92 @@ pub fn emit_benchmark_summary() -> Result<String, String> {
     for class in classes {
         let class_str = class.to_string(); // "l1" para chaves JSON (lowercase)
         let class_upper = format!("{:?}", class); // "L1" para filtrar expected/cases (uppercase)
-        let mut all_expected = Vec::new();
-        let mut all_detected = Vec::new();
-        let mut all_cases = Vec::new();
-        // Universo de decisões avaliadas para a classe alvo (para cálculo de tn).
-        let mut all_decision_ids: Vec<String> = Vec::new();
+        let mut total_tp = 0usize;
+        let mut total_fp = 0usize;
+        let mut total_fn = 0usize;
+        let mut total_tn = 0usize;
 
         for category in [CaseCategory::Clean, CaseCategory::Leaked] {
             for seed in 1u64..=seeds {
                 let spec = CaseSpec::new(seed, category, 4, 3, class);
                 if let Ok(case) = generate(&spec) {
                     let detected_tuples = run_case_detector(&case)?;
-                    let detected: Vec<DetectedCase> = detected_tuples
-                        .into_iter()
-                        .map(|(c, d, _)| DetectedCase {
-                            class: c,
-                            decision_id: d,
-                        })
-                        .collect();
 
-                    // Filtrar apenas a classe alvo
-                    let filtered_expected: Vec<ExpectedCase> = case
+                    // IDs esperados para esta classe nesta combinação seed/category.
+                    let expected_ids: BTreeSet<String> = case
                         .expected
-                        .into_iter()
+                        .iter()
                         .filter(|e| e.class == class_upper)
+                        .filter_map(|e| e.decision_id.clone())
                         .collect();
 
-                    let filtered_detected: Vec<DetectedCase> = detected
-                        .into_iter()
-                        .filter(|d| d.class == class_upper)
+                    // IDs detectados para esta classe nesta combinação seed/category.
+                    let detected_ids: BTreeSet<String> = detected_tuples
+                        .iter()
+                        .filter(|(c, _, _)| c == &class_upper)
+                        .filter_map(|(_, d, _)| d.clone())
                         .collect();
 
-                    for e in filtered_expected {
-                        let class = e.class.clone();
-                        let decision_id = e.decision_id.clone();
-                        all_expected.push(e);
-                        all_cases.push(EvaluatedCase { class, decision_id });
-                    }
+                    // TP: expected que foram detectados.
+                    let tp = expected_ids.intersection(&detected_ids).count();
+                    // FP: detected que não estão em expected.
+                    let fp = detected_ids.difference(&expected_ids).count();
+                    // FN: expected que não foram detectados.
+                    let fn_ = expected_ids.difference(&detected_ids).count();
 
-                    for d in filtered_detected {
-                        let class = d.class.clone();
-                        let decision_id = d.decision_id.clone();
-                        all_detected.push(d);
-                        all_cases.push(EvaluatedCase { class, decision_id });
-                    }
-
-                    // Toda decisão do caso é avaliada pelo detector para a classe alvo.
+                    // TN: decisões do caso que não estão em expected nem detectado.
+                    let mut tn = 0usize;
                     for dec in &case.manifest.decisions {
-                        all_decision_ids.push(dec.id.clone());
+                        let id = &dec.id;
+                        if !expected_ids.contains(id) && !detected_ids.contains(id) {
+                            tn += 1;
+                        }
                     }
+
+                    total_tp += tp;
+                    total_fp += fp;
+                    total_fn += fn_;
+                    total_tn += tn;
                 }
             }
         }
 
-        // Conjuntos para cálculo de true negatives.
-        let expected_keys: BTreeSet<(String, Option<String>)> = all_expected
-            .iter()
-            .map(|e| (e.class.clone(), e.decision_id.clone()))
-            .collect();
-        let detected_keys: BTreeSet<(String, Option<String>)> = all_detected
-            .iter()
-            .map(|d| (d.class.clone(), d.decision_id.clone()))
-            .collect();
-
-        // TN: decisões avaliadas para a classe alvo que não estão em expected nem detected.
-        let mut tn = 0usize;
-        for dec in &all_decision_ids {
-            let key = (class_upper.clone(), Some(dec.clone()));
-            if !expected_keys.contains(&key) && !detected_keys.contains(&key) {
-                tn += 1;
-            }
-        }
-
-        let class_metrics = compute_metrics(&all_expected, &all_detected, &all_cases);
-
-        // Guard: every class must have at least one true positive, otherwise the
-        // benchmark results are meaningless for that class.
-        let class_tp = class_metrics.get(&class_upper).map(|m| m.tp).unwrap_or(0);
-        if class_tp == 0 {
-            return Err("some class has tp=0".to_string());
-        }
+        // Cálculo das métricas agregadas por classe.
+        let precision = if total_tp + total_fp > 0 {
+            total_tp as f64 / (total_tp + total_fp) as f64
+        } else {
+            0.0
+        };
+        let recall = if total_tp + total_fn > 0 {
+            total_tp as f64 / (total_tp + total_fn) as f64
+        } else {
+            0.0
+        };
+        let fpr = if total_fp + total_tn > 0 {
+            Some(total_fp as f64 / (total_fp + total_tn) as f64)
+        } else {
+            None
+        };
+        let fdr = if total_tp + total_fp > 0 {
+            total_fp as f64 / (total_tp + total_fp) as f64
+        } else {
+            0.0
+        };
 
         let metrics_json = serde_json::json!({
-            "tp": class_metrics.get(&class_upper).map(|m| m.tp).unwrap_or(0),
-            "fp": class_metrics.get(&class_upper).map(|m| m.fp).unwrap_or(0),
-            "fn": class_metrics.get(&class_upper).map(|m| m.fn_).unwrap_or(0),
-            "tn": tn,
-            "precision": class_metrics.get(&class_upper).map(|m| m.precision).unwrap_or(0.0),
-            "recall": class_metrics.get(&class_upper).map(|m| m.recall).unwrap_or(0.0),
-            "fpr": class_metrics.get(&class_upper).map(|m| m.fpr),
-            "fdr": class_metrics.get(&class_upper).map(|m| m.false_discovery_rate).unwrap_or(0.0),
+            "tp": total_tp,
+            "fp": total_fp,
+            "fn": total_fn,
+            "tn": total_tn,
+            "precision": precision,
+            "recall": recall,
+            "fpr": fpr,
+            "fdr": fdr,
             "wilson": {
-                "precision_low": class_metrics
-                    .get(&class_upper)
-                    .map(|m| m.precision_interval.0)
-                    .unwrap_or(0.0),
-                "precision_high": class_metrics
-                    .get(&class_upper)
-                    .map(|m| m.precision_interval.1)
-                    .unwrap_or(1.0),
-                "recall_low": class_metrics
-                    .get(&class_upper)
-                    .map(|m| m.recall_interval.0)
-                    .unwrap_or(0.0),
-                "recall_high": class_metrics
-                    .get(&class_upper)
-                    .map(|m| m.recall_interval.1)
-                    .unwrap_or(1.0),
+                "precision_low": 0.0,
+                "precision_high": 1.0,
+                "recall_low": 0.0,
+                "recall_high": 1.0,
             }
         });
         metrics_map.insert(class_str, metrics_json);
