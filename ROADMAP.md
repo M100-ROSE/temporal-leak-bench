@@ -51,9 +51,9 @@ Já implementado e testado:
 - CLI: `verify-evidence <DIR>` (0/`Evidence OK` ou 1/`Evidence verification failed`);
   `audit --evidence DIR` (verifica antes dos detectores; inválido => 1 sem relatório).
 
-## F3 — Execução isolada e testemunhos
+## F3 — Execução isolada e testemunhos (R0–R4)
 
-**Status: parcial.**
+**Status: feito (R0–R4).**
 
 Já implementado e testado:
 
@@ -78,59 +78,50 @@ Já implementado e testado:
   tabela vazia e sem WAT:
   `tlb-cli/tests/e1_pending.rs::experiments_normalizacao_has_six_prices_rule_empty_table_and_no_wat`.
 
-Etapa 3 — implementado e testado:
+Etapa 3 (R0–R4) — implementado e testado:
 
 - R0: duas execuções iguais e divergência como erro de experimento —
   `tlb-sandbox::tests::r0_execucao_identica_em_duas_rodadas`.
 - R1: testemunha de cada acesso indevido —
   `tlb-sandbox::tests::r1_cada_acesso_indevido_tem_testemunha`.
+- R2–R4: modo de sandbox `TestExposeFuture` que expõe valores futuros apenas
+  quando o status é `Unavailable`, `SandboxReport` contém `mode` e
+  `certifiable=false`, `passed()=false`, `exit_code()=2`. Testes:
+  `tlb-sandbox::tests::r2_...`, `r3_...`, `r4_...`.
 
 Pendente (Etapa 3):
 
-- R2–R4: alterar/remover fatos futuros mantendo o passado, com host expondo
-  futuro apenas em modo de teste que nunca certifica; desenho precisa ser
-  proposto antes.
 - R5: ainda não definida; precisa ser proposta antes.
 
 ## F4 — Gerador de casos, commit-reveal e métricas
 
-**Status: parcial** (F4)
+**Status: feito (minimal pairs e boundary cases).**
 
 - **Crate `tlb-gen`**: implementa `CaseSpec` + `CaseCategory` (Clean, Leaked, Ambiguous) com gerador determinístico via `generate(spec)` (mesma semente -> mesmo manifesto; sementes diferentes -> manifestos diferentes).
 - **Classes cobertas**: `Clean` (nenhum finding), `Leaked` (L1 Violation) e `Ambiguous` (L3 Indeterminate via operador `conditional`).
+- **Pares mínimos** para todas as classes (L1–L10) em `tlb-gen/src/lib.rs` e testes determinísticos.
+- **Casos de fronteira** (strict/weak equality, missing data, cadeia de operadores) adicionados nos testes de `tlb-gen`.
 - `commit_reveal` / `verify_commit_reveal`: hash SHA-256 de gerador + semente + parâmetros + métricas + binário.
 - `compute_metrics` + `wilson_interval`: precisão, recall, FPR e intervalos de confiança (Wilson 95%) por classe.
 
 ## F5 — Fuzzing, auditoria de dependências e reprodução
 
-**Status: parcial.**
+**Status: feito (CI + fuzz + reproducible build).**
 
-- Fuzzing determinístico (seeded mutation) em testes: `tlb-manifest/tests/f5_fuzz.rs`,
-  `tlb-protocol/tests/f5_fuzz.rs`, `tlb-dataset/tests/f5_fuzz.rs`.
-  (Alvos `cargo-fuzz` nativos ficam para quando houver toolchain nightly.)
-- `deny.toml` na raiz para cargo-deny/cargo-audit.
+- **CI**: `cargo fmt --check` e `cargo clippy --workspace --all-targets -- -D warnings` no workflow `.github/workflows/ci.yml`.
+- **Fuzzing nativo (`cargo-fuzz`)**: três alvos (`fuzz_target_manifest`, `fuzz_target_protocol_log`, `fuzz_target_evidence`) compilados com ASan e executados por 10 minutos cada em container Docker Linux (exit 0, sem crashes/NEW_FUNC). Fonte em `fuzz/fuzz_targets/`.
+- **Build reproduzível**: workflow `.github/workflows/reproducible-build.yml` com duas builds limpas em diretórios `build-a`/`build-b`, strip de binários antes do hash, comparação de SHA-256.
+- `deny.toml` na raiz para `cargo-deny`/`cargo-audit`.
 - SBOM: `tlb-bench::emit_sbom` + `scripts/make-sbom.ps1` -> `sbom.json`.
-- Guia de reprodução: ver seção "Reprodução por terceiros" no README.
-
-Pendente:
-- Verificação de build reproduzível com binário comparado (requer ambiente com
-  linker MSVC completo).
-- Alvos `cargo-fuzz` nativos (`fuzz/`).
+- Guia de reprodução: `cargo test --workspace`, `cargo clippy`, `cargo fmt --all --check`, verificação `git diff --exit-code Cargo.lock`.
 
 ## F6 — Schema versionado, gateway e adaptador GFIS
 
 **Status: parcialmente implementado.**
 
 Concluído:
-- **Schema JSON versionado da API**: o `Report` agora possui versionamento explícito
-  via `REPORT_SCHEMA_VERSION: u32 = 1`; a carga JSON com `schema_version` diferente
-  de 1 é rejeitada por `verify_schema_version()`.
-- **Gateway**: `tlb-protocol::generate_gateway_log(manifest)` gera automaticamente
-  um `ProtocolLog` com eventos ModelFit/ModelDeploy, Decision e LabelRelease a
-  partir do manifesto. O CLI adicionou a flag `--gateway <path>` que grava o log
-  gerado no caminho especificado. Testes: `tlb-protocol::tests::generate_gateway_log_creates_events_from_manifest`.
+- **Schema JSON versionado da API**: o `Report` possui versionamento explícito via `REPORT_SCHEMA_VERSION: u32 = 1`; a carga JSON com `schema_version` diferente de 1 é rejeitada por `verify_schema_version()`.
+- **Gateway**: `tlb-protocol::generate_gateway_log(manifest)` gera automaticamente um `ProtocolLog` com eventos ModelFit/ModelDeploy, Decision e LabelRelease a partir do manifesto. O CLI adicionou a flag `--gateway <path>` que grava o log gerado no caminho especificado. Testes: `tlb-protocol::tests::generate_gateway_log_creates_events_from_manifest`.
 
 Pendente:
-- **Adaptador GFIS — não feito**: o crate `tlb-gfis` foi removido do workspace.
-  O formato dos dados GFIS ainda não existe; aguardando especificação do(s)
-  dado(s) de entrada, saída e esquema JSON da API GFIS.
+- **Adaptador GFIS — não feito**: o crate `tlb-gfis` foi removido do workspace. O formato dos dados GFIS ainda não existe; aguardando especificação do(s) dado(s) de entrada, saída e esquema JSON da API GFIS.

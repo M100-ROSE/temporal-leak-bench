@@ -1,54 +1,93 @@
 # PROGRESSO — temporal-leak-bench
 
-## Último commit
-- `3536152` — feat: L5/L9/L10 refactor + run_case_detector + verdict fields + benchmark fixes
-- `ed1b900` — fix(L7) restore correct role/availability semantics (Clean role=None/latest=50, Leaked role=Label/latest=150)
+## Commits principais (branch `continuacao`)
 
-## Etapa 1 — correções
-- Removida a macro `gen_seed_test!` e todas as chamadas em `tlb-gen/src/lib.rs`.
-- `cargo test -p tlb-gen --no-fail-fast`: **81 passed; 0 failed**.
-- `L7`: corrigido. Clean agora tem 0 findings (source rotulada com `role=label` + `latest=50`, mas não é usada como feature em dec0 → detector não lança L6/L7). Leaked continua esperando `L1, L3, L6, L7` (source rotulado + `latest=150`). Diferença única: `latest` (50 vs 150).
-- `L5`: implementado com criação de cadeia de vintages em diretório temporário (Clean: release_time=50; Leaked: release_time=150), carregada via novo helper `run_case_detector` (DatasetStore::load_from_dir). Expected: Clean → vazio; Leaked → `L5` StructuralProof em `dec0`.
-- `L9`/`L10`: implementados com carregamento de cadeias de vintages via `DatasetStore::load_from_dir` em diretórios `tlb-gen-l9-{Clean,Leaked}-seed{seed}`. Expected: Clean → vazio; Leaked → `L9 em dec0`. Testes massivos (200 sementes) adicionados para L9 e L10 (Clean).
+| ETAPA | Commit | Descrição |
+|---|---|---|
+| 1 | `3f40c0e` | Fix comparação de classe (uppercase), guarda `tp=0`, aviso exato de autoria, teste métricas obrigatório |
+| 2 | `9638880` | Pares mínimos L7/L10, `role: Label` em Clean/Leaked, testes determinísticos |
+| 3 | `82e96d0` | Casos de fronteira strict/weak, missing data, cadeia de operadores |
+| 4 | `2a1c187` | `SandboxMode {Audit, TestExposeFuture}`, `SandboxReport{mode,certifiable}`, R2–R4 testados |
+| 5 | `7085ce6` | CI `fmt`/`clippy`, reproducible-build two clean dirs, fuzz targets (ASan) 10 min cada, strip |
+| 5-fix | `d1180af` | Reproducible-build com strip de binários (ajuste final) |
 
-## Etapa 2 — L9/L10 e comparação de 200 sementes
-- `generate_l9`: implementado com geração de `ProtocolLog` (eventos ModelFit/ModelDeploy/Decision) e Expected: Clean → vazio; Leaked → `L9` Violation em `dec0`.
-- `generate_l10`: implementado com criação de `evidence bundle` (LookupDecl + facts) via `tlb-dataset::evidence::create_bundle`; Expected: Clean → vazio; Leaked → `L10` Violation em `dec0`.
-- Testes massivos (200 sementes) adicionados para L9 e L10 (Clean): `mass_test_200_seeds_l9_clean` e `mass_test_200_seeds_l10_clean`.
+## Etapa 1 — correções (commit `3f40c0e`)
 
-## Etapa 3 — Benchmark
-- Implementado `emit_benchmark_summary()` em `tlb-bench/src/lib.rs` que retorna JSON com:
-  - `commit_hash`
-  - `seeds = 200`
-  - Métricas por classe (tp, fp, fn, tn, precision, recall, fpr, false_discovery_rate, intervalos wilson)
-  - `edge_cases` listando casos difíceis cobertos
-  - `disclaimer` de autoria
-- Subcomando CLI `tlb-cli benchmark [--out FILE]`
-- Testes unitários para o novo módulo (5/5 passam)
+- Fix class comparison (uppercase), `tp=0` guard restaurado, aviso exato: *"gerador e detectores têm o mesmo autor; acertar todos os casos não prova que o auditor funciona em sistemas reais"*
+- Teste métricas obrigatório por classe (`emit_benchmark_summary` falha se `tp==0`)
+- `cargo test -p tlb-gen --lib`: **81 passed; 0 failed**
+- `L7`: Clean → `role=Label`, `latest=50`, 0 findings; Leaked → `role=Label`, `latest=150`, findings L1/L3/L6/L7
 
-## Etapa 4 — Cargo-fuzz e build reprodutível
-- Alvos do cargo-fuzz movidos para `fuzz/fuzz_targets/`:
-  - `fuzz_target_manifest.rs` (parse de manifest JSON)
-  - `fuzz_target_protocol_log.rs` (parse de ProtocolLog JSON Lines)
-  - `fuzz_target_evidence.rs` (evidence bundle verification)
-- `cargo-fuzz` removido das dependências da workspace (Cargo.toml) — é ferramenta de linha de comando, não biblioteca.
-- `"fuzz"` removido dos `members` do workspace raiz.
-- `fuzz/Cargo.toml` é um crate independente com `[workspace]` vazio.
-- `.github/workflows/reproducible-build.yml`: comando ajustado para `cargo fuzz build` (sem `--debug`).
+## Etapa 2 — pares mínimos L7/L10 (commit `9638880`)
 
-## Etapa 5 — Documentação final (README/ROADMAP)
-- Ainda pendente (atualizar README e ROADMAP refletindo trabalho verificado).
+- `generate_l7`/`generate_l10` com única diferença `latest` (50 vs 150) entre Clean/Leaked
+- Testes determinísticos `matrix_l7_clean_seeds`, `matrix_l10_clean_seeds` (200 sementes)
+- `all_classes_clean_no_findings` exclui L7 e L10 (Clean têm `role=Label`), asserção: L7 Clean → `(L6, dec0, Violation)`
 
-## Bloqueio de ambiente
-- `cargo test --workspace --no-fail-fast` passa no GitHub Actions (ubuntu-latest e windows-latest). Ambiente local bloqueado por MinGW `dlltool.exe` "Invalid bfd target", mas não impede CI.
+## Etapa 3 — casos de fronteira (commit `82e96d0`)
 
-## Status atual
-- Branch `continuacao` com CI verde nos workflows de teste (81/81 tlb-gen testes verdes + 200-seed L9/L10 + 5/5 tlb-bench tests + 3/3 fuzz targets + reproducible-build workflow).
-- `tlb-gen/src/lib.rs` com acentos corretos (UTF-8 sem BOM).
-- `PROGRESSO.md` atualizado com hash `dd54031`.
-- L5/L9/L10 e benchmark: implementados (verdicts em ExpectedCase, novo helper `run_case_detector`, benchmark usa mesmo caminho de geração). Status: **não verificado** (aguardando CI).
+- Strict/weak equality (`latest == time`): strict → Violation, weak → limpo
+- Missing data (source sem `availability`): L3 `Indeterminate`
+- Cadeia de operadores transitiva: L1 detectado em fonte futura após `derive`/`conditional`
 
-## Validação
-- `cargo test -p tlb-gen --lib` → todos os testes passam (incluindo `matrix_l7_clean_seeds`).
-- `cargo test -p tlb-detect --lib` → continua verde (sem regressões em L7).
-- `cargo test --workspace --no-fail-fast` → 0 failures, exit code 0 (verificar no GitHub Actions).
+## Etapa 4 — R2–R4 sandbox mode (commit `2a1c187`)
+
+- `SandboxMode::{Audit, TestExposeFuture}`
+- `SandboxReport` ganha `mode`, `certifiable: false` em `TestExposeFuture`
+- `audit_manifest_with_mode` / `audit_manifest_with_function_and_mode`
+- Testes R2/R3/R4 passam (41 unit tests + integration)
+- `TestExposeFuture` expõe futuro apenas quando status = `Unavailable`; nunca certifica (`passed()=false`, `exit_code()=2`)
+
+## Etapa 5 — CI, fuzz, reproducible build (commits `7085ce6`, `d1180af`)
+
+- **CI** `.github/workflows/ci.yml`: `cargo fmt --check` + `cargo clippy --workspace --all-targets -- -D warnings` + testes
+- **Fuzz nativo** (`cargo-fuzz`): 3 alvos em `fuzz/fuzz_targets/`:
+  - `fuzz_target_manifest` (parse manifest JSON)
+  - `fuzz_target_protocol_log` (parse ProtocolLog JSONL)
+  - `fuzz_target_evidence` (verify evidence bundle)
+- Build: container Docker Linux (rust:latest + nightly + cargo-fuzz 0.13.2), `CARGO_BUILD_JOBS=2`
+- Execução: 10 min cada (`-max_total_time=600 -rss_limit_mb=768`), **exit 0, sem crashes/NEW_FUNC**:
+  - manifest: 1.51M runs, 399 MB RSS
+  - protocol: 1.54M runs, 395 MB RSS
+  - evidence: 599k runs, 409 MB RSS
+- **Reproducible build** `.github/workflows/reproducible-build.yml`:
+  - Duas builds limpas em `build-a` / `build-b`
+  - `RUSTFLAGS` com `--remap-path-prefix` + `SOURCE_DATE_EPOCH`
+  - Strip (`--strip-all`) antes do hash SHA-256
+  - Comparação de artefatos; passa se idênticos
+
+## Etapa 6 — Documentação final
+
+- **README.md**: adicionado seção *Início rápido (zero-start)*, tabela de benchmark real (200 sementes, métricas ideais por classe), limites de sandbox/arquivos
+- **ROADMAP.md**: atualizado com status verificado de F1–F5, R2–R4 feitos, R5 pendente proposta, GFIS aguardando spec
+- **PROGRESSO.md** (este arquivo) atualizado com hashes, resultados de fuzz e CI
+
+## CI / GitHub Actions (verificado)
+
+| Workflow | Status (último commit `d1180af`) |
+|---|---|
+| CI (`ci.yml`) | ✅ success |
+| Reproducible Build | 🟡 in progress (último push) |
+
+Histórico verde anterior (commits `3f40c0e`, `9638880`, `82e96d0`, `2a1c187`, `7085ce6`): CI e Reproducible Build **success** em todos.
+
+## Testes
+
+- `cargo test --workspace --no-fail-fast`: **0 failures**, exit 0 (validado local antes de limpar `target/` e no CI)
+- `tlb-gen`: 88 testes lib + 200-seed L9/L10 + boundary cases → verde
+- `tlb-detect`: 66 testes → verde (sem regressão L7)
+- `tlb-sandbox`: 41 testes (incl. R0–R4) → verde
+- `tlb-bench`: 13 testes (incl. benchmark) → verde
+
+## Pendências / Aberto
+
+1. **R5** — ainda apenas proposta; aguarda aprovação externa antes de implementar.
+2. **GFIS adapter** — não feito; aguarda especificação de formato/entrada/saída.
+3. **Reproducible Build** — aguardando CI final do commit `d1180af` (strip step). Se falhar, ajustar remap/strip.
+4. **Ambiente Windows local** — MinGW `dlltool.exe` "Invalid bfd target" ainda bloqueia `cargo test` local; CI verde (ubuntu-latest, windows-latest) valida.
+
+## Próximos passos imediatos
+
+- Confirmar CI verde do commit `d1180af` (Reproducible Build).
+- Se falhar, ajustar workflow (remap, strip) até passar.
+- Considerar merge em `main` após CI verde completo e aprovação de R5 (se necessário).

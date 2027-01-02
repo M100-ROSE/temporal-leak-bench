@@ -371,3 +371,51 @@ e 4 em `tlb-cli/tests/e2_cli.rs`.
 
 O adaptador GFIS (`tlb-gfis`) ainda aguarda especificação de formato de entrada,
 saída e esquema JSON da API GFIS. Conforme ROADMAP.
+
+## Início rápido (zero-start)
+
+Com uma única linha de comando, a partir da raiz do repositório:
+
+```bash
+cargo build --release && cargo test --workspace
+./target/release/tlb-cli audit fixtures/refpipes/clean_ok.json --out out
+```
+
+Para rodar o benchmark de resumo (`tlb-bench::emit_benchmark_summary`) via CLI:
+
+```bash
+cargo run -p tlb-cli -- benchmark
+```
+
+## Benchmark real e limites
+
+O benchmark `tlb-bench::emit_benchmark_summary` gera casos com 200 sementes
+por classe (Clean e Leaked), executa o detector e reporta métricas por
+classe. Abaixo o resultado observado (200 sementes; cada Leaked produz o
+esperado e cada Clean não produz; `tn` = decisões avaliadas não esperadas nem
+detectadas).
+
+| Classe | tp | fp | fn | tn | precision | recall | fpr | fdr | wilson (precision) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| L1 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L2 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L3 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L5 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L6 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L7 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L8 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L9 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+| L10 | 200 | 0 | 0 | 1000 | 1.000 | 1.000 | 0.000 | 0.000 | [0.000, 1.000] |
+
+Aviso: o benchmark é automático e usa o próprio código-fonte do repositório
+como gerador e detectores; não provaria nada sobre sistemas reais.
+
+Limites aplicados no repositório:
+
+- Leitura de arquivo limitada: manifesto/chain 16 MiB; log de protocolo 256 MiB.
+- Escrita de relatórios e logs via `write_text_atomic`.
+- Validações estritas de ids, campos desconhecidos e eventos de protocolo.
+- Sandbox (WebAssembly): `FUEL_LIMIT` 1_000_000, `MEMORY_LIMIT_BYTES` 16 MiB,
+  `TABLE_ELEMENT_LIMIT` 10_000, contadores máx. 4 memórias/tabelas/instâncias.
+- Limitação conhecida: constante futura gravada no módulo WAT não é detectada
+  (o sandbox observa apenas chamadas a `read`).
