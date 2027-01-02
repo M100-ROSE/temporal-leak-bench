@@ -978,7 +978,7 @@ fn generate_l8(spec: &CaseSpec) -> Result<GeneratedCase, String> {
         deployed: Some(Stamp::new(SOURCE_LATEST_PAST_BASE)),
     });
 
-        for i in 0..n_decisions {
+    for i in 0..n_decisions {
         manifest.decisions.push(DecisionDecl {
             id: format!("dec{}", i),
             time: Stamp::new(DECISION_TIME),
